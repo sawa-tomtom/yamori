@@ -18,7 +18,7 @@ from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, PlainTe
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StringConstraints
 
-from . import scan
+from . import checkin, scan
 from .chat import ChatError, chat, make_title
 from .push import Push, allowed_endpoint
 from .store import Store
@@ -133,32 +133,36 @@ def today():
     return datetime.now(TZ).date()
 
 
-async def deliver(push, text, webhook):
-    """設定されている宛先すべてに送る。1つでも届けば True。"""
-    ok = await asyncio.to_thread(push.send, text) > 0
+async def check_in(store, push, topic, webhook, now):
+    """朝と夜に話しかける。送ったら True。伝えることがなければ何もしない。"""
+    hour = checkin.due_hour(now)
+    day = now.date()
+    if hour is None or not store.message(day) or not store.claim_notification(f"{day}/{hour}"):
+        return False
+    morning = hour < 12
+    text = await checkin.greeting(store, day, morning)
+    if not text:
+        return False
+    conversation_id = store.start_conversation("朝のyamori" if morning else "夜のyamori", text)
+    store.add_greeting(day.isoformat(), conversation_id, text)
+    await checkin.send(topic)
+    await asyncio.to_thread(push.send, "yamoriからお知らせがあるよ")
     if webhook:
         try:
             async with httpx.AsyncClient(timeout=10) as client:
-                (await client.post(webhook, json={"content": text})).raise_for_status()
-            ok = True
+                (await client.post(webhook, json={"content": "yamoriからお知らせがあるよ"})).raise_for_status()
         except Exception as e:
             # 例外の本文には Webhook の URL が入ることがあるので、種類だけ記録する
             log.warning("Discord への通知に失敗しました: %s", type(e).__name__)
-    return ok
+    return True
 
 
-async def notify_loop(store, push, webhook, hour):
-    """毎日 hour 時以降に1回通知する。失敗したら次の分に再試行。"""
+async def notify_loop(store, push, topic, webhook):
     while True:
         try:
-            now = datetime.now(TZ)
-            day = now.date()
-            if (now.hour >= hour and (webhook or store.subscriptions())
-                    and (text := store.message(day)) and store.claim_notification(day)):
-                if not await deliver(push, text, webhook):
-                    store.release_notification(day)
+            await check_in(store, push, topic, webhook, datetime.now(TZ))
         except Exception as e:
-            log.warning("通知に失敗しました: %s", type(e).__name__)
+            log.warning("お知らせに失敗しました: %s", type(e).__name__)
         await asyncio.sleep(60)
 
 
@@ -166,12 +170,13 @@ def create_app(db_path=None):
     db_path = Path(db_path or os.getenv("YAMORI_DB", "yamori.db"))
     store = Store(db_path)
     push = Push(store, db_path.with_suffix(".vapid.pem"))
+    topic = checkin.ntfy_topic(db_path.with_suffix(".ntfy.key"))
 
     @asynccontextmanager
     async def lifespan(app):
         task = asyncio.create_task(notify_loop(
-            store, push, os.getenv("YAMORI_DISCORD_WEBHOOK"),
-            int(os.getenv("YAMORI_NOTIFY_HOUR", "20"))))
+            store, push, topic, os.getenv("YAMORI_DISCORD_WEBHOOK")))
+
         async def watch_inbox():
             while True:
                 try:
@@ -245,7 +250,7 @@ def create_app(db_path=None):
         day = today()
         return {"today": day.isoformat(), "message": store.message(day),
                 "shopping": store.shopping(), "chores": store.chores(day),
-                "garbage": store.garbage()}
+                "garbage": store.garbage(), "greeting": store.greeting(day.isoformat())}
 
     @app.post("/api/chat")
     async def talk(body: Chat, background: BackgroundTasks):
@@ -328,6 +333,24 @@ def create_app(db_path=None):
     def delete_mail(mail_id: int):
         scan.trash(get_mail(mail_id)["path"])
         store.delete_mail(mail_id)
+
+    @app.post("/api/talk")
+    async def talk_to_me():
+        try:
+            text = await checkin.opener(store, today())
+        except ChatError as e:
+            raise HTTPException(503, str(e))
+        return {"conversation_id": store.start_conversation("yamoriから", text), "answer": text}
+
+    @app.get("/api/notify")
+    def notify_settings():
+        return {"topic": topic, "hours": checkin.hours()}
+
+    @app.post("/api/notify/test")
+    async def notify_test():
+        if not await checkin.send(topic):
+            raise HTTPException(503, "通知を送れませんでした")
+        return {"sent": True}
 
     @app.get("/api/conversations")
     def conversations():

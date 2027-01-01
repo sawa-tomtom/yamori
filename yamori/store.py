@@ -21,6 +21,8 @@ CREATE TABLE IF NOT EXISTS mails(
   id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, category TEXT NOT NULL, due TEXT,
   summary TEXT NOT NULL, path TEXT NOT NULL, created TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS sent(day TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS greetings(
+  id INTEGER PRIMARY KEY, day TEXT NOT NULL, conversation_id INTEGER NOT NULL, text TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS subscriptions(
   endpoint TEXT PRIMARY KEY, p256dh TEXT NOT NULL, auth TEXT NOT NULL);
 """
@@ -140,6 +142,22 @@ class Store:
     def rename_conversation(self, conversation_id, title):
         self._run("UPDATE conversations SET title=? WHERE id=?", title, conversation_id)
 
+    def start_conversation(self, title, text):
+        """yamori の方から始める会話。"""
+        with self._db() as db:
+            conversation_id = db.execute("INSERT INTO conversations(title) VALUES(?)", (title,)).lastrowid
+            db.execute("INSERT INTO messages(conversation_id, role, content) VALUES(?,?,?)",
+                       (conversation_id, "assistant", text))
+        return conversation_id
+
+    def add_greeting(self, day, conversation_id, text):
+        self._run("INSERT INTO greetings(day, conversation_id, text) VALUES(?,?,?)", day, conversation_id, text)
+
+    def greeting(self, day):
+        rows = self._all("SELECT g.conversation_id, g.text FROM greetings g JOIN conversations c "
+                         "ON c.id=g.conversation_id WHERE g.day=? ORDER BY g.id DESC LIMIT 1", day)
+        return rows[0] if rows else None
+
     def delete_conversation(self, conversation_id):
         self._run("DELETE FROM messages WHERE conversation_id=?", conversation_id)
         return self._run("DELETE FROM conversations WHERE id=?", conversation_id)
@@ -215,10 +233,7 @@ class Store:
             lines.append(f"📄 期限が近い書類: {'、'.join(mails)}")
         return "\n".join(lines)
 
-    def claim_notification(self, today):
-        """その日の通知権を取る。取れたら True(再起動しても二重に送らない)。"""
-        return self._run("INSERT OR IGNORE INTO sent(day) VALUES(?)",
-                         today.isoformat()) == 1
+    def claim_notification(self, slot):
+        """その回の通知権を取る。取れたら True(再起動しても二重に送らない)。"""
+        return self._run("INSERT OR IGNORE INTO sent(day) VALUES(?)", slot) == 1
 
-    def release_notification(self, today):
-        self._run("DELETE FROM sent WHERE day=?", today.isoformat())

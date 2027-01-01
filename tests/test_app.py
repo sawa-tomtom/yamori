@@ -1,7 +1,7 @@
 import asyncio
 import base64
 import time
-from datetime import date
+from datetime import date, datetime
 
 import cv2
 import numpy as np
@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from yamori import scan
-from yamori.app import create_app
+from yamori.app import check_in, create_app
 from yamori.store import Store, collects_on
 
 H = {"x-yamori": "1"}
@@ -20,6 +20,10 @@ def isolated(monkeypatch, tmp_path):
     async def no_title(messages):
         return ""
     monkeypatch.setattr("yamori.app.make_title", no_title)
+
+    async def no_send(topic):
+        return True
+    monkeypatch.setattr("yamori.checkin.send", no_send)
     monkeypatch.setenv("YAMORI_MAIL_DIR", str(tmp_path / "mail"))
 
 
@@ -47,8 +51,9 @@ def test_message_and_chores(tmp_path):
 def test_notification_once_per_day(tmp_path):
     s = Store(tmp_path / "t.db")
     day = date(2027, 1, 5)
-    assert s.claim_notification(day)
-    assert not s.claim_notification(day)
+    assert s.claim_notification("2027-01-05/7")
+    assert not s.claim_notification("2027-01-05/7")
+    assert s.claim_notification("2027-01-05/21")
 
 
 def test_api(client):
@@ -250,3 +255,26 @@ def test_login(client, monkeypatch):
     good = {"user": "Test", "password": "test"}
     assert client.post("/login", json=good, headers=H).status_code == 204
     assert client.get("/api/state").status_code == 200
+
+
+def test_talk_and_check_in(client, monkeypatch, tmp_path):
+    async def fake(messages, tools=None, format=None):
+        return {"content": "おはよう！"}
+    monkeypatch.setattr("yamori.checkin.ask_ollama", fake)
+
+    res = client.post("/api/talk", headers=H).json()
+    assert client.get(f"/api/conversations/{res['conversation_id']}").json() == [
+        {"role": "assistant", "content": "おはよう！"}]
+    assert client.get("/api/notify").json()["topic"].startswith("yamori-")
+
+    store = Store(tmp_path / "t.db")
+    push = type("P", (), {"send": lambda self, text: 0})()
+    at = lambda hour: datetime(2027, 1, 5, hour, 30)
+    assert not asyncio.run(check_in(store, push, "x", None, at(7)))  # 伝えることがない
+    store.add_chore("掃除", 7)
+    assert not asyncio.run(check_in(store, push, "x", None, at(12)))  # 時間外
+    assert asyncio.run(check_in(store, push, "x", None, at(7)))
+    assert not asyncio.run(check_in(store, push, "x", None, at(8)))  # 同じ回は1度だけ
+    assert asyncio.run(check_in(store, push, "x", None, at(21)))
+    text = store.greeting("2027-01-05")["text"]
+    assert text.startswith("おはよう！") and "掃除" in text

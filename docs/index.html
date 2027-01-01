@@ -68,6 +68,7 @@ main:has(.composer){padding-bottom:4rem}
 .open{display:flex;align-items:center;text-decoration:none}.only{display:block;width:100%;margin:.6rem 0 0}
 .lens{position:absolute;width:130px;height:130px;border-radius:50%;border:3px solid var(--accent);box-shadow:0 4px 14px #0006;pointer-events:none;z-index:2}
 .lens[hidden]{display:none}.who{font-size:.8rem;color:var(--sub);margin:.8rem 0 -.2rem .3rem}
+.greet{display:block;width:100%;text-align:left;white-space:pre-wrap;background:var(--soft);border-radius:16px;padding:.9rem 1rem}
 #error{color:var(--warn);margin:.5rem 0 0;min-height:1.5em}
 #toast{position:fixed;left:1rem;right:1rem;bottom:calc(5.5rem + env(safe-area-inset-bottom));max-width:32rem;margin:auto;background:var(--text);color:var(--bg);
   border-radius:12px;padding:.4rem .4rem .4rem 1rem;display:flex;align-items:center;gap:.5rem}
@@ -84,7 +85,7 @@ let db = {next: 1, shopping: [], chores: [], garbage: []};
 try { db = JSON.parse(localStorage.getItem(KEY)) || db; } catch {}
 let server = false, queue = Promise.resolve();
 let messages = [], conversation = null, conversations = [], memories = [];
-let draft = "", waiting = false;
+let draft = "", waiting = false, greeting = null, notifyInfo = {topic: "", hours: []};
 let mail = {categories: [], folder: "", inbox: "", items: []}, shots = [], editing = null, busy = "", search = "";
 const HEADERS = {"x-yamori": "1", "content-type": "application/json"};
 const TABLES = ["shopping", "chores", "garbage"];
@@ -160,6 +161,7 @@ async function pull() {
     server = true;
     const get = async (path) => (await fetch("api/" + path, {cache: "no-store"})).json();
     [conversations, memories, mail] = await Promise.all([get("conversations"), get("memories"), get("mail")]);
+    [greeting, notifyInfo] = [s.greeting, await get("notify")];
     render();
     return true;
   } catch { return false; }
@@ -199,6 +201,8 @@ const views = {
     const buy = db.shopping.filter(i => !i.done).length;
     const urgent = mail.items.filter(m => m.due && !m.done && m.due <= ymd(addDays(7))).sort((a, b) => a.due < b.due ? -1 : 1);
     return [el("h1", {textContent: (now.getMonth() + 1) + "月" + now.getDate() + "日(" + WD[weekday(now)] + ")"}),
+      server && greeting && el("button", {className: "greet", textContent: greeting.text, onclick: () => openConversation(greeting.conversation_id)}),
+      server && addButton("🦎 なんか話しかけて", talkToMe),
       ...(garbage.length ? [heading("ゴミ"), list(garbage)] : []),
       ...(due.length ? [heading("やる家事"), list(due.map(c => choreRow(c)))] : []),
       ...(urgent.length ? [heading("期限が近い書類"), list(urgent.map(mailRow))] : []),
@@ -208,6 +212,8 @@ const views = {
         menuRow("ゴミの日", "", () => go("garbage"))]),
       server && heading("yamoriが覚えていること"),
       server && list([menuRow("覚えていること", memories.length + "件", () => go("memory"))]),
+      server && heading("お知らせ"),
+      server && list([menuRow("通知の設定", notifyInfo.hours.map(h => h + "時").join("・"), () => go("notify"))]),
       server && "PushManager" in window && addButton("この端末で通知を受け取る", subscribe),
       canFullscreen() && addButton(wantsFullscreen() ? "全画面をやめる" : "全画面にする(上のバーを消す)", toggleFullscreen)];
   },
@@ -242,6 +248,17 @@ const views = {
   robot() {
     return [el("h1", {textContent: "ロボット"}), el("div", {className: "list"},
       el("div", {className: "empty", textContent: "準備中です。SwitchBotなどを、ここから操作できるようにする予定です。"}))];
+  },
+  notify() {
+    return [back(), el("h1", {textContent: "通知の設定"}),
+      el("p", {textContent: "1. スマホに「ntfy」アプリを入れる"}),
+      el("p", {textContent: "2. ＋ボタンで、次の名前をそのまま登録する"}),
+      el("input", {type: "text", readOnly: true, value: notifyInfo.topic, ariaLabel: "通知の名前", onfocus: (e) => e.target.select()}),
+      addButton("テスト通知を送る", async () => {
+        const res = await fetch("api/notify/test", {method: "POST", headers: HEADERS});
+        notice(res.ok ? "送りました" : "送れませんでした");
+      }),
+      el("p", {className: "note", textContent: "通知には中身を書きません。この名前は人に教えないでください。"})];
   },
   memory() {
     const input = el("input", {type: "text", placeholder: "例: 辛いものが苦手", maxLength: 200, ariaLabel: "覚えてほしいこと"});
@@ -287,7 +304,8 @@ const views = {
     const form = el("form", {className: "composer", onsubmit: (e) => { e.preventDefault(); send(); }},
       input, el("button", {className: "primary", textContent: "送る", disabled: waiting}));
     return [el("div", {className: "top"}, title, bar),
-      messages.length || waiting ? log : el("p", {className: "hello", textContent: "なんでも話しかけてね"}), form];
+      messages.length || waiting ? log : el("div", {},
+        el("p", {className: "hello", textContent: "なんでも話しかけてね"}), addButton("🦎 なんか話しかけて", talkToMe)), form];
   },
   history() {
     const rows = conversations.map(c => el("div", {className: "row"},
@@ -493,6 +511,24 @@ async function send() {
   setTimeout(pull, 8000); // 題名が付け直されるのを読み込む
 }
 
+async function talkToMe() {
+  if (waiting) return;
+  tab = "chat"; conversation = null; messages = []; waiting = true; render();
+  try {
+    const res = await fetch("api/talk", {method: "POST", headers: HEADERS});
+    const data = await res.json();
+    if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "失敗しました (" + res.status + ")");
+    conversation = data.conversation_id;
+    try { localStorage.setItem("yamori-conversation", conversation); } catch {}
+    messages = [{role: "assistant", content: data.answer}];
+  } catch (e) {
+    messages = [{role: "assistant", content: "⚠️ " + e.message}];
+  }
+  waiting = false;
+  await pull();
+  render(); bottom();
+}
+
 async function openConversation(id) {
   const res = await fetch("api/conversations/" + id, {cache: "no-store"});
   if (!res.ok) return;
@@ -580,7 +616,7 @@ const TABS = [["home", "ホーム", "M3 11l9-7 9 7M5 10v10h14V10"],
   ["chat", "チャット", "M4 5h16v11H9l-5 4z"],
   ["scan", "書類", "M4 8h3l2-3h6l2 3h3v11H4zM12 16a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"],
   ["robot", "ロボット", "M6 8h12v11H6zM12 8V4M9 13h.01M15 13h.01M3 12v4M21 12v4"]];
-const PARENT = {shopping: "home", chores: "home", garbage: "home", memory: "home", history: "chat"};
+const PARENT = {shopping: "home", chores: "home", garbage: "home", memory: "home", notify: "home", history: "chat"};
 function go(id) { tab = id; $("toast").hidden = true; render(); scrollTo(0, 0); }
 const back = (to = "home") => el("button", {className: "back", textContent: "‹ " + (to === "chat" ? "チャット" : "ホーム"), onclick: () => go(to)});
 const menuRow = (title, note, fn) => el("div", {className: "row"}, el("button", {className: "body menu", onclick: fn},
