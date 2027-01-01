@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 import httpx
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 from fastapi import Path as PathParam
-from fastapi.responses import (FileResponse, JSONResponse, PlainTextResponse,
+from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, PlainTextResponse,
                                RedirectResponse, Response)
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StringConstraints
@@ -99,14 +99,34 @@ class MailEdit(BaseModel):
     done: bool = False
 
 
-def password_ok(header, password):
-    """Basic認証。ユーザー名は何でもよい。"""
-    try:
-        kind, encoded = header.split(" ", 1)
-        given = base64.b64decode(encoded).decode().split(":", 1)[1]
-    except (ValueError, IndexError):
-        return False
-    return kind.lower() == "basic" and secrets.compare_digest(given.encode(), password.encode())
+LOGIN_PAGE = """<!DOCTYPE html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#faf6ec"><title>yamori</title>
+<style>body{background:#faf6ec;color:#2b2a24;font:16px system-ui;max-width:20rem;margin:20vh auto 0;padding:0 1rem}
+input,button{display:block;width:100%;box-sizing:border-box;font:inherit;min-height:48px;margin:.6rem 0;border-radius:12px;border:1px solid #ebe4d3;padding:0 1rem}
+button{background:#2f6b52;color:#fffdf7;border:0}</style>
+<h1>🦎 yamori</h1>
+<form><input name="user" placeholder="ユーザー名" autocomplete="username" autocapitalize="none" required>
+<input name="password" type="password" placeholder="パスワード" autocomplete="current-password" required>
+<button>ログイン</button></form><p role="alert"></p>
+<script>
+document.querySelector("form").onsubmit = async (e) => {
+  e.preventDefault();
+  const res = await fetch("login", {method: "POST", headers: {"x-yamori": "1", "content-type": "application/json"},
+    body: JSON.stringify(Object.fromEntries(new FormData(e.target)))});
+  if (res.ok) location.replace("./");
+  else document.querySelector("p").textContent = "ユーザー名かパスワードが違います";
+};
+</script></html>"""
+
+
+class Login(BaseModel):
+    user: str = Field(max_length=100)
+    password: str = Field(max_length=200)
+
+
+def same(a, b):
+    return secrets.compare_digest(a.encode(), b.encode())
 
 
 def today():
@@ -175,26 +195,32 @@ def create_app(db_path=None):
         return await call_next(request)
 
     @app.middleware("http")
-    async def require_password(request: Request, call_next):
-        password = os.getenv("YAMORI_PASSWORD")
-        if password and not password_ok(request.headers.get("authorization", ""), password):
-            return Response(status_code=401, headers={"WWW-Authenticate": 'Basic realm="yamori"'})
-        return await call_next(request)
-
-    @app.middleware("http")
-    async def require_key(request: Request, call_next):
-        """他の端末は、QRコードで一度開いた端末だけ通す。この PC 自身は不要。"""
+    async def require_login(request: Request, call_next):
+        """他の端末はログインが必要(端末ごとに1回)。この PC 自身は不要。"""
         key = os.getenv("YAMORI_KEY")
-        if not key or (request.client and request.client.host in ("127.0.0.1", "::1")):
+        local = request.client and request.client.host in ("127.0.0.1", "::1")
+        if (not key or local or request.url.path == "/login"
+                or same(request.cookies.get("yamori_key", ""), key)):
             return await call_next(request)
-        same = lambda value: secrets.compare_digest(value.encode(), key.encode())
-        if same(request.query_params.get("key", "")):
-            response = RedirectResponse(request.url.path, status_code=303)
-            response.set_cookie("yamori_key", key, max_age=400 * 86400, httponly=True, samesite="lax")
-            return response
-        if same(request.cookies.get("yamori_key", "")):
-            return await call_next(request)
-        return PlainTextResponse("Macの画面に出ているQRコードから開いてください", status_code=401)
+        if request.url.path == "/":
+            return RedirectResponse("login", status_code=303)
+        return PlainTextResponse("ログインしてください", status_code=401)
+
+    @app.get("/login")
+    def login_page():
+        return HTMLResponse(LOGIN_PAGE)
+
+    @app.post("/login", status_code=204)
+    async def login(body: Login):
+        user_ok = same(body.user.strip().lower(), os.getenv("YAMORI_USER", "test").lower())
+        password_ok = same(body.password, os.getenv("YAMORI_PASSWORD") or "test")
+        key = os.getenv("YAMORI_KEY")
+        if not (user_ok and password_ok and key):
+            await asyncio.sleep(1)  # 当てずっぽうを遅くする
+            raise HTTPException(401, "違います")
+        response = Response(status_code=204)
+        response.set_cookie("yamori_key", key, max_age=400 * 86400, httponly=True, samesite="lax")
+        return response
 
     def found(count):
         if not count:

@@ -208,7 +208,8 @@ const views = {
         menuRow("ゴミの日", "", () => go("garbage"))]),
       server && heading("yamoriが覚えていること"),
       server && list([menuRow("覚えていること", memories.length + "件", () => go("memory"))]),
-      server && "PushManager" in window && addButton("この端末で通知を受け取る", subscribe)];
+      server && "PushManager" in window && addButton("この端末で通知を受け取る", subscribe),
+      canFullscreen() && addButton(wantsFullscreen() ? "全画面をやめる" : "全画面にする(上のバーを消す)", toggleFullscreen)];
   },
   scan() {
     const title = el("h1", {textContent: "書類"});
@@ -449,6 +450,22 @@ async function importFiles(files) {
   render();
   notice(failed ? failed + "件は取り込めませんでした" : "取り込みました");
 }
+
+// ホーム画面アプリでない時に、ブラウザのバーを消す。選んだら次からも最初のタップで全画面にする
+const canFullscreen = () => document.fullscreenEnabled && !matchMedia("(display-mode: standalone)").matches;
+const wantsFullscreen = () => { try { return localStorage.getItem("yamori-fullscreen") === "1"; } catch { return false; } };
+const enterFullscreen = () => document.documentElement.requestFullscreen({navigationUI: "hide"}).catch(() => {});
+function toggleFullscreen() {
+  const on = !wantsFullscreen();
+  try { localStorage.setItem("yamori-fullscreen", on ? "1" : "0"); } catch {}
+  if (on) enterFullscreen(); else if (document.fullscreenElement) document.exitFullscreen();
+  render();
+}
+document.addEventListener("click", (e) => {
+  // 写真やファイルの選択、トグルのボタンでは邪魔をしない
+  if (canFullscreen() && wantsFullscreen() && !document.fullscreenElement && tab !== "scan"
+      && !e.target.textContent.startsWith("全画面")) enterFullscreen();
+});
 
 const bottom = () => scrollTo(0, document.body.scrollHeight);
 

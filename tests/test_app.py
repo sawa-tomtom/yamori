@@ -190,14 +190,6 @@ def test_scan_and_mail(client, monkeypatch, tmp_path):
     assert client.post("/api/scan/detect", json={"image": "AAAA"}, headers=H).status_code == 422
 
 
-def test_password(client, monkeypatch):
-    monkeypatch.setenv("YAMORI_PASSWORD", "ひみつ")
-    assert client.get("/api/state").status_code == 401
-    assert client.get("/").status_code == 401
-    good = base64.b64encode("a:ひみつ".encode()).decode()
-    assert client.get("/api/state", headers={"authorization": "Basic " + good}).status_code == 200
-
-
 def test_import_search_and_title(client, monkeypatch, tmp_path):
     async def fake(messages, tools=None, format=None):
         return {"content": '{"title": "火災保険の証券", "category": "保険・医療", "due": "", "summary": "火災保険"}'}
@@ -248,11 +240,13 @@ def test_apple_corners_are_flipped():
     assert scan.apple_corners([]) is None
 
 
-def test_qr_key(client, monkeypatch):
+def test_login(client, monkeypatch):
     monkeypatch.setenv("YAMORI_KEY", "abc123")
     assert client.get("/api/state").status_code == 401
-    assert client.get("/?key=wrong").status_code == 401
-    res = client.get("/?key=abc123", follow_redirects=False)
-    assert res.status_code == 303 and res.headers["location"] == "/"
-    assert "HttpOnly" in res.headers["set-cookie"]
-    assert client.get("/api/state").status_code == 200  # Cookie で通る
+    assert client.get("/", follow_redirects=False).headers["location"] == "login"
+    assert client.get("/login").status_code == 200
+    bad = {"user": "test", "password": "x"}
+    assert client.post("/login", json=bad, headers=H).status_code == 401
+    good = {"user": "Test", "password": "test"}
+    assert client.post("/login", json=good, headers=H).status_code == 204
+    assert client.get("/api/state").status_code == 200

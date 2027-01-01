@@ -3,7 +3,6 @@ import secrets
 import socket
 from pathlib import Path
 
-import qrcode
 import uvicorn
 
 from .app import create_app
@@ -32,16 +31,11 @@ def load_key(path):
 def main():
     host = os.getenv("YAMORI_HOST", "127.0.0.1")
     port = int(os.getenv("YAMORI_PORT", "8000"))
-    if host not in ("127.0.0.1", "localhost") and not os.getenv("YAMORI_PASSWORD"):
-        key = load_key(Path(os.getenv("YAMORI_DB", "yamori.db")).with_suffix(".key"))
-        os.environ["YAMORI_KEY"] = key
+    if host not in ("127.0.0.1", "localhost"):
+        # ログインした端末を覚えておくための合言葉
+        os.environ["YAMORI_KEY"] = load_key(Path(os.getenv("YAMORI_DB", "yamori.db")).with_suffix(".key"))
         if address := lan_address():
-            url = f"http://{address}:{port}/?key={key}"
-            code = qrcode.QRCode(border=2)
-            code.add_data(url)
-            code.print_ascii(invert=True)
-            print("スマホのカメラで上のQRコードを読むと開けます(最初の1回と、IPが変わった時)")
-            print("このQRコードは人に見せないでください")
+            print(f"スマホでは http://{address}:{port} を開いてください")
     # アクセス記録には合言葉が残るので出さない
     uvicorn.run(create_app(), host=host, port=port, access_log=False)
 
