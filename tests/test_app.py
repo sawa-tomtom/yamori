@@ -9,11 +9,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from yamori import memory, scan
-from yamori.chat import system_prompt
+from yamori.chat import run_tool, system_prompt
 from yamori.memory import classify as real_classify
 from yamori.memory import split as real_split
 from yamori.memory import learn as real_learn
-from yamori.app import check_in, create_app
+from yamori.app import check_in, create_app, remind
 from yamori.store import Store, collects_on
 
 H = {"x-yamori": "1"}
@@ -359,3 +359,35 @@ def test_instructions(client, tmp_path):
     assert client.get("/api/instructions").json() == {"text": "タメ口で"}
     prompt = system_prompt(Store(tmp_path / "t.db"), date(2027, 1, 1))
     assert "タメ口で" in prompt and "想像で答えません" in prompt
+
+
+def test_tasks_by_chat_and_reminder(tmp_path):
+    s = Store(tmp_path / "t.db")
+    today = date(2027, 1, 5)
+    args = {"title": "歯医者", "date": "2027-01-05", "time": "15:00"}
+    assert run_tool(s, today, "add_task", args)[1] == "予定に追加: 1/5(火) 15:00 歯医者"
+    assert run_tool(s, today, "add_task", args)[1] is None  # 二重登録しない
+    assert run_tool(s, today, "add_task", {"title": "x", "date": "2027-01-01"})[1] is None
+    assert run_tool(s, today, "add_task", {"title": "x", "time": "25:00"})[1] is None
+    run_tool(s, today, "add_task", {"title": "牛乳の支払い", "date": "2027-01-06"})
+    assert "📅 今日の予定: 15:00 歯医者" in s.message(today)
+    assert "📅 明日の予定: 牛乳の支払い" in s.message(today)
+    assert "2027-01-06(水)" in system_prompt(s, today)
+
+    push = type("P", (), {"send": lambda self, text: 0})()
+    at = lambda h, m: datetime(2027, 1, 5, h, m)
+    asyncio.run(remind(s, push, "x", at(14, 0)))
+    assert s.greeting("2027-01-05") is None
+    asyncio.run(remind(s, push, "x", at(14, 35)))
+    asyncio.run(remind(s, push, "x", at(14, 36)))
+    assert s.greeting("2027-01-05")["text"] == "⏰ 15:00 歯医者"
+    assert len(s.conversations()) == 1
+    assert run_tool(s, today, "complete_task", {"id": 1})[1] == "完了: 歯医者"
+
+
+def test_task_api(client):
+    body = {"title": "掃除", "date": "2027-01-05", "time": "09:00", "done": False}
+    assert client.put("/api/tasks/5", json=body, headers=H).status_code == 204
+    assert client.get("/api/state").json()["tasks"][0]["title"] == "掃除"
+    assert client.put("/api/tasks/5", json={**body, "time": "9時"}, headers=H).status_code == 422
+    assert client.delete("/api/tasks/5", headers=H).status_code == 204

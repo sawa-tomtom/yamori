@@ -5,7 +5,7 @@ import os
 import secrets
 import time
 from contextlib import asynccontextmanager
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Annotated
 from zoneinfo import ZoneInfo
@@ -28,6 +28,7 @@ TZ = ZoneInfo(os.getenv("YAMORI_TZ", "Asia/Tokyo"))
 # 画面は GitHub Pages 版と同じもの
 WEB = Path(__file__).parent.parent / "docs"
 
+Day = date
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 
 
@@ -85,6 +86,13 @@ class Page(Photo):
 
 class NewMail(BaseModel):
     pages: list[Page] = Field(min_length=1, max_length=2)
+
+
+class Task(BaseModel):
+    title: Name
+    date: Day | None = None
+    time: str | None = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    done: bool = False
 
 
 class Instructions(BaseModel):
@@ -165,8 +173,29 @@ async def check_in(store, push, topic, webhook, now):
     return True
 
 
+async def remind(store, push, topic, now):
+    """時刻がある予定は、30分前に知らせる(過ぎても1時間以内なら知らせる)。"""
+    for task in store.tasks():
+        if task["done"] or task["reminded"] or not task["time"] or task["date"] != now.date().isoformat():
+            continue
+        due = datetime.combine(now.date(), datetime.strptime(task["time"], "%H:%M").time(), now.tzinfo)
+        if not due - timedelta(minutes=30) <= now <= due + timedelta(hours=1):
+            continue
+        if not store.mark_reminded(task["id"]):
+            continue
+        text = f"⏰ {task['time']} {task['title']}"
+        conversation_id = store.start_conversation("リマインド", text)
+        store.add_greeting(now.date().isoformat(), conversation_id, text)
+        await checkin.send(topic)
+        await asyncio.to_thread(push.send, "yamoriからお知らせがあるよ")
+
+
 async def notify_loop(store, push, topic, webhook):
     while True:
+        try:
+            await remind(store, push, topic, datetime.now(TZ))
+        except Exception as e:
+            log.warning("リマインドに失敗しました: %s", type(e).__name__)
         try:
             await check_in(store, push, topic, webhook, datetime.now(TZ))
         except Exception as e:
@@ -261,7 +290,7 @@ def create_app(db_path=None):
         day = today()
         return {"today": day.isoformat(), "message": store.message(day),
                 "shopping": store.shopping(), "chores": store.chores(day),
-                "garbage": store.garbage(), "greeting": store.greeting(day.isoformat())}
+                "garbage": store.garbage(), "tasks": store.tasks(), "greeting": store.greeting(day.isoformat())}
 
     @app.post("/api/chat")
     async def talk(body: Chat, background: BackgroundTasks):
@@ -461,6 +490,11 @@ def create_app(db_path=None):
     def put_garbage(item_id: ItemId, g: Garbage):
         store.put("garbage", item_id, {"name": g.name, "weekdays": join(g.weekdays),
                                        "weeks": join(g.weeks)})
+
+    @app.put("/api/tasks/{item_id}", status_code=204)
+    def put_task(item_id: ItemId, t: Task):
+        store.put("tasks", item_id, {"title": t.title, "date": t.date and t.date.isoformat(),
+                                     "time": t.time, "done": int(t.done)})
 
     @app.delete("/api/{table}/{item_id}", status_code=204)
     def delete(table: str, item_id: int):

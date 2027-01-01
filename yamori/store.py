@@ -21,6 +21,9 @@ CREATE TABLE IF NOT EXISTS mails(
   id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, category TEXT NOT NULL, due TEXT,
   summary TEXT NOT NULL, path TEXT NOT NULL, created TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS sent(day TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS tasks(
+  id INTEGER PRIMARY KEY, title TEXT NOT NULL, date TEXT, time TEXT,
+  done INTEGER NOT NULL DEFAULT 0, reminded INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS profile(
   id INTEGER PRIMARY KEY CHECK (id = 1), text TEXT NOT NULL, upto INTEGER NOT NULL);
@@ -30,7 +33,7 @@ CREATE TABLE IF NOT EXISTS subscriptions(
   endpoint TEXT PRIMARY KEY, p256dh TEXT NOT NULL, auth TEXT NOT NULL);
 """
 
-TABLES = {"shopping", "chores", "garbage"}
+TABLES = {"shopping", "chores", "garbage", "tasks"}
 
 
 def _ints(text):
@@ -179,6 +182,19 @@ class Store:
         self._run("DELETE FROM messages WHERE conversation_id=?", conversation_id)
         return self._run("DELETE FROM conversations WHERE id=?", conversation_id)
 
+    # 予定とやること
+    def tasks(self):
+        return self._all("SELECT * FROM tasks ORDER BY done, date IS NULL, date, time IS NULL, time, id")
+
+    def add_task(self, title, day=None, time=None):
+        self._run("INSERT INTO tasks(title, date, time) VALUES(?,?,?)", title, day, time)
+
+    def set_task_done(self, task_id):
+        return self._run("UPDATE tasks SET done=1 WHERE id=?", task_id)
+
+    def mark_reminded(self, task_id):
+        return self._run("UPDATE tasks SET reminded=1 WHERE id=? AND reminded=0", task_id) == 1
+
     # 設定
     def instructions(self):
         rows = self._all("SELECT value FROM settings WHERE key='instructions'")
@@ -267,6 +283,13 @@ class Store:
     def message(self, today):
         """今日知らせることを文章にする。何もなければ空文字。"""
         lines = []
+        open_tasks = [t for t in self.tasks() if not t["done"] and t["date"]]
+        for label, day in (("今日", today), ("明日", today + timedelta(1))):
+            if items := [f"{t['time'] or ''} {t['title']}".strip() for t in open_tasks
+                         if t["date"] == day.isoformat()]:
+                lines.append(f"📅 {label}の予定: {'、'.join(items)}")
+        if late := [t["title"] for t in open_tasks if t["date"] < today.isoformat()]:
+            lines.append(f"⚠️ まだ終わっていないこと: {'、'.join(late)}")
         for label, day in (("今日", today), ("明日", today + timedelta(1))):
             if names := self.garbage_on(day):
                 lines.append(f"🗑 {label}のゴミ: {'、'.join(names)}")
