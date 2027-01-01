@@ -69,6 +69,7 @@ main:has(.composer){padding-bottom:4rem}
 .lens{position:absolute;width:130px;height:130px;border-radius:50%;border:3px solid var(--accent);box-shadow:0 4px 14px #0006;pointer-events:none;z-index:2}
 .lens[hidden]{display:none}.who{font-size:.8rem;color:var(--sub);margin:.8rem 0 -.2rem .3rem}
 .greet{display:block;width:100%;text-align:left;white-space:pre-wrap;background:var(--soft);border-radius:16px;padding:.9rem 1rem}
+.clip{flex:none;width:48px;height:48px;border-radius:50%;background:var(--soft);font-size:1.2rem}
 #error{color:var(--warn);margin:.5rem 0 0;min-height:1.5em}
 #toast{position:fixed;left:1rem;right:1rem;bottom:calc(5.5rem + env(safe-area-inset-bottom));max-width:32rem;margin:auto;background:var(--text);color:var(--bg);
   border-radius:12px;padding:.4rem .4rem .4rem 1rem;display:flex;align-items:center;gap:.5rem}
@@ -301,8 +302,11 @@ const views = {
       waiting && el("p", {className: "bubble assistant", textContent: "考え中…"}));
     const input = el("textarea", {value: draft, rows: 1, placeholder: "yamoriに話しかける", maxLength: 2000,
       ariaLabel: "yamoriに話しかける", oninput: () => draft = input.value});
+    const file = el("input", {type: "file", accept: "image/*,application/pdf", hidden: true,
+      onchange: () => file.files[0] && attach(file.files[0])});
+    const clip = el("button", {type: "button", className: "clip", textContent: "📎", ariaLabel: "画像やPDFを書類に保存", disabled: waiting, onclick: () => file.click()});
     const form = el("form", {className: "composer", onsubmit: (e) => { e.preventDefault(); send(); }},
-      input, el("button", {className: "primary", textContent: "送る", disabled: waiting}));
+      file, clip, input, el("button", {className: "primary", textContent: "送る", disabled: waiting}));
     return [el("div", {className: "top"}, title, bar),
       messages.length || waiting ? log : el("div", {},
         el("p", {className: "hello", textContent: "なんでも話しかけてね"}), addButton("🦎 なんか話しかけて", talkToMe)), form];
@@ -509,6 +513,56 @@ async function send() {
   await pull();
   render(); bottom();
   setTimeout(pull, 8000); // 題名が付け直されるのを読み込む
+}
+
+const readDataUrl = (file) => new Promise((ok, ng) => {
+  const reader = new FileReader();
+  reader.onload = () => ok(reader.result);
+  reader.onerror = ng;
+  reader.readAsDataURL(file);
+});
+
+// 写真は大きすぎるので縮小してから送る
+async function shrink(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const scale = Math.min(1, 2200 / Math.max(img.naturalWidth, img.naturalHeight));
+    const canvas = el("canvas", {width: Math.round(img.naturalWidth * scale), height: Math.round(img.naturalHeight * scale)});
+    const g = canvas.getContext("2d");
+    g.fillStyle = "#fff"; // 透明な部分は白に
+    g.fillRect(0, 0, canvas.width, canvas.height);
+    g.drawImage(img, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/jpeg", 0.9);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+async function attach(file) {
+  if (waiting) return;
+  messages.push({role: "user", content: "📎 " + file.name});
+  waiting = true; render(); bottom();
+  try {
+    const isPdf = file.type === "application/pdf";
+    const data = isPdf ? await readDataUrl(file) : await shrink(file);
+    const name = isPdf ? file.name : file.name.replace(/\.[^.]*$/, "") + ".jpg";
+    await queue;
+    const res = await fetch("api/chat/attach", {method: "POST", headers: HEADERS,
+      body: JSON.stringify({name, data, conversation_id: conversation})});
+    const result = await res.json();
+    if (!res.ok) throw new Error(typeof result.detail === "string" ? result.detail : "失敗しました (" + res.status + ")");
+    conversation = result.conversation_id;
+    try { localStorage.setItem("yamori-conversation", conversation); } catch {}
+    messages.push({role: "assistant", content: result.answer});
+  } catch (e) {
+    messages.push({role: "assistant", content: "⚠️ 保存できませんでした: " + e.message});
+  }
+  waiting = false;
+  await pull();
+  render(); bottom();
 }
 
 async function talkToMe() {

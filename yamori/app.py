@@ -92,6 +92,10 @@ class Upload(BaseModel):
     data: str = Field(max_length=28_000_000)  # 約20MB
 
 
+class Attachment(Upload):
+    conversation_id: int | None = None
+
+
 class MailEdit(BaseModel):
     title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
     category: str
@@ -351,6 +355,17 @@ def create_app(db_path=None):
         if not await checkin.send(topic):
             raise HTTPException(503, "通知を送れませんでした")
         return {"sent": True}
+
+    @app.post("/api/chat/attach", status_code=201)
+    async def attach(body: Attachment):
+        """チャットに送られたファイルを書類に保存して、会話にも残す。"""
+        mail = await import_mail(body)
+        answer = "\n".join(filter(None, [
+            f"✅ 書類に保存: {mail['title']}({mail['category']})",
+            mail["due"] and f"期限: {mail['due']}(念のため原本も確認してね)",
+            mail["summary"]]))
+        conversation_id = store.add_exchange(body.conversation_id, f"📎 {body.name}", answer)
+        return {"conversation_id": conversation_id, "answer": answer}
 
     @app.get("/api/conversations")
     def conversations():

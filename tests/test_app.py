@@ -278,3 +278,15 @@ def test_talk_and_check_in(client, monkeypatch, tmp_path):
     assert asyncio.run(check_in(store, push, "x", None, at(21)))
     text = store.greeting("2027-01-05")["text"]
     assert text.startswith("おはよう！") and "掃除" in text
+
+
+def test_chat_attachment(client, monkeypatch):
+    async def fake(messages, tools=None, format=None):
+        return {"content": '{"title": "健診のお知らせ", "category": "お知らせ", "due": "2027-02-01", "summary": "健診"}'}
+    monkeypatch.setattr("yamori.scan.ask_ollama", fake)
+    png = cv2.imencode(".png", np.full((200, 100, 3), 255, np.uint8))[1].tobytes()
+    body = {"name": "a.jpg", "data": base64.b64encode(png).decode()}
+    res = client.post("/api/chat/attach", json=body, headers=H).json()
+    assert "健診のお知らせ" in res["answer"] and "2027-02-01" in res["answer"]
+    assert [m["role"] for m in client.get(f"/api/conversations/{res['conversation_id']}").json()] == ["user", "assistant"]
+    assert len(client.get("/api/mail").json()["items"]) == 1
