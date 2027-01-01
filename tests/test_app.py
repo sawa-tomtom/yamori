@@ -351,6 +351,7 @@ def test_split_and_restore(monkeypatch, tmp_path):
     asyncio.run(real_split(s))
     assert [(m["text"], m["category"]) for m in s.memories()] == [("大学生", "仕事・学校"), ("辛いものが苦手", "好き・苦手")]
     assert s.restore_memory(s.originals()[0]["id"]) == 1
+    assert s.delete_original(999) == 0
     assert [m["text"] for m in s.memories()] == [long]
     asyncio.run(real_split(s))  # 戻したものは分け直さない
     assert len(s.memories()) == 1

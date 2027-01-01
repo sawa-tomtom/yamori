@@ -287,7 +287,8 @@ const views = {
       }),
       ...(originals.length ? [heading("分ける前の文章(おかしければ戻せます)"), list(originals.slice(0, 10).map(o =>
         el("div", {className: "row"}, text(o.text), el("button", {className: "pill", textContent: "戻す",
-          onclick: () => request("POST", "memory-originals/" + o.id + "/restore")}))))] : [])];
+          onclick: () => request("POST", "memory-originals/" + o.id + "/restore")}),
+          el("button", {className: "x", textContent: "×", ariaLabel: "元の文章を削除", onclick: () => request("DELETE", "memory-originals/" + o.id)}))))] : [])];
   },
   shopping() {
     const input = el("input", {type: "text", placeholder: "買うものを入力", maxLength: 100, enterKeyHint: "done", ariaLabel: "買うもの"});

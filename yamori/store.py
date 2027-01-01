@@ -204,6 +204,9 @@ class Store:
     def originals(self):
         return self._all("SELECT id, text FROM memory_originals ORDER BY id DESC")
 
+    def delete_original(self, original_id):
+        return self._run("DELETE FROM memory_originals WHERE id=?", original_id)
+
     def restore_memory(self, original_id):
         rows = self._all("SELECT * FROM memory_originals WHERE id=?", original_id)
         if not rows:

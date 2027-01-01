@@ -401,6 +401,10 @@ def create_app(db_path=None):
     def restore_memory(original_id: int):
         found(store.restore_memory(original_id))
 
+    @app.delete("/api/memory-originals/{original_id}", status_code=204)
+    def delete_original(original_id: int):
+        found(store.delete_original(original_id))
+
     @app.get("/api/memory-categories")
     def memory_categories():
         return memory.CATEGORIES
