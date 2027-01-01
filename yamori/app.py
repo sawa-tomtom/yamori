@@ -3,6 +3,7 @@ import base64
 import logging
 import os
 import secrets
+import time
 from contextlib import asynccontextmanager
 from datetime import date, datetime
 from pathlib import Path
@@ -10,14 +11,14 @@ from typing import Annotated
 from zoneinfo import ZoneInfo
 
 import httpx
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 from fastapi import Path as PathParam
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StringConstraints
 
 from . import scan
-from .chat import ChatError, chat
+from .chat import ChatError, chat, make_title
 from .push import Push, allowed_endpoint
 from .store import Store
 
@@ -85,6 +86,11 @@ class NewMail(BaseModel):
     pages: list[Page] = Field(min_length=1, max_length=2)
 
 
+class Upload(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    data: str = Field(max_length=28_000_000)  # 約20MB
+
+
 class MailEdit(BaseModel):
     title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
     category: str
@@ -145,8 +151,18 @@ def create_app(db_path=None):
         task = asyncio.create_task(notify_loop(
             store, push, os.getenv("YAMORI_DISCORD_WEBHOOK"),
             int(os.getenv("YAMORI_NOTIFY_HOUR", "20"))))
+        async def watch_inbox():
+            while True:
+                try:
+                    await scan.import_inbox(store, today(), time.time())
+                except Exception as e:
+                    log.warning("受け取りフォルダの取り込みに失敗しました: %s", type(e).__name__)
+                await asyncio.sleep(30)
+
+        inbox_task = asyncio.create_task(watch_inbox())
         yield
         task.cancel()
+        inbox_task.cancel()
 
     app = FastAPI(title="yamori", lifespan=lifespan)
 
@@ -190,7 +206,7 @@ def create_app(db_path=None):
                 "garbage": store.garbage()}
 
     @app.post("/api/chat")
-    async def talk(body: Chat):
+    async def talk(body: Chat, background: BackgroundTasks):
         past = store.messages(body.conversation_id) if body.conversation_id else []
         history = [{"role": m["role"], "content": m["content"][:1000]} for m in past[-12:]]
         try:
@@ -200,8 +216,15 @@ def create_app(db_path=None):
         # ✅ の行はアプリが実際に行った操作
         answer = "\n".join(filter(None, [*("✅ " + a for a in result["actions"]), result["reply"]]))
         answer = answer or "(返事がありません)"
-        return {"conversation_id": store.add_exchange(body.conversation_id, body.content, answer),
-                "answer": answer}
+        conversation_id = store.add_exchange(body.conversation_id, body.content, answer)
+        # 題名は最初と、話が進んだ時に付け直す(返事を待たせないように後で)
+        if len(store.messages(conversation_id)) // 2 in (1, 3) or len(store.messages(conversation_id)) % 12 == 0:
+            background.add_task(retitle, conversation_id)
+        return {"conversation_id": conversation_id, "answer": answer}
+
+    async def retitle(conversation_id):
+        if title := await make_title(store.messages(conversation_id)):
+            store.rename_conversation(conversation_id, title)
 
     def get_mail(mail_id):
         mail = store.mail(mail_id)
@@ -225,16 +248,20 @@ def create_app(db_path=None):
                 lambda: [scan.flatten(read_page(p.image), p.corners) for p in body.pages])
         except ValueError as e:
             raise HTTPException(422, str(e))
-        info = await scan.analyze(pages, today())
-        day = today().isoformat()
-        path = scan.free_path(info["category"], info["title"], day)
-        await asyncio.to_thread(scan.save_pdf, pages, path)
-        return store.mail(store.add_mail(info["title"], info["category"], info["due"],
-                                         info["summary"], path, day))
+        return await scan.add_pages(store, pages, today())
+
+    @app.post("/api/mail/import", status_code=201)
+    async def import_mail(body: Upload):
+        try:
+            data = base64.b64decode(body.data.split(",", 1)[-1], validate=True)
+            return await scan.add_file(store, body.name, data, today())
+        except ValueError as e:
+            raise HTTPException(422, str(e))
 
     @app.get("/api/mail")
-    def mails():
-        return {"categories": scan.CATEGORIES, "folder": str(scan.mail_dir()), "items": store.mails()}
+    def mails(q: str = ""):
+        return {"categories": scan.CATEGORIES, "folder": str(scan.mail_dir()),
+                "inbox": str(scan.inbox()), "items": store.mails(q[:100])}
 
     @app.get("/api/mail/{mail_id}/file")
     def mail_file(mail_id: int):

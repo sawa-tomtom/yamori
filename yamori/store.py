@@ -44,6 +44,8 @@ class Store:
         self.path = path
         with self._db() as db:
             db.executescript(SCHEMA)
+            if "body" not in [r["name"] for r in db.execute("PRAGMA table_info(mails)")]:
+                db.execute("ALTER TABLE mails ADD COLUMN body TEXT NOT NULL DEFAULT ''")
 
     @contextmanager
     def _db(self):
@@ -87,18 +89,27 @@ class Store:
         self._run(f"INSERT OR REPLACE INTO {table}({', '.join(row)}) "
                   f"VALUES({', '.join('?' * len(row))})", *row.values())
 
-    # 郵便物
-    def mails(self):
-        return self._all("SELECT * FROM mails ORDER BY id DESC")
+    # 書類
+    MAIL = "id, title, category, due, summary, path, created, done"
+
+    def mails(self, query=""):
+        words = query.split()[:5]
+        where = " AND ".join(["instr(lower(title||' '||category||' '||summary||' '||body), lower(?)) > 0"] * len(words))
+        return self._all(f"SELECT {self.MAIL} FROM mails {'WHERE ' + where if where else ''} ORDER BY id DESC", *words)
 
     def mail(self, mail_id):
-        rows = self._all("SELECT * FROM mails WHERE id=?", mail_id)
+        rows = self._all(f"SELECT {self.MAIL} FROM mails WHERE id=?", mail_id)
         return rows[0] if rows else None
 
-    def add_mail(self, title, category, due, summary, path, created):
+    def mail_body(self, mail_id):
+        rows = self._all("SELECT body FROM mails WHERE id=?", mail_id)
+        return rows[0]["body"] if rows else ""
+
+    def add_mail(self, title, category, due, summary, path, created, body=""):
         with self._db() as db:
-            return db.execute("INSERT INTO mails(title, category, due, summary, path, created) "
-                              "VALUES(?,?,?,?,?,?)", (title, category, due, summary, path, created)).lastrowid
+            return db.execute("INSERT INTO mails(title, category, due, summary, path, created, body) "
+                              "VALUES(?,?,?,?,?,?,?)",
+                              (title, category, due, summary, path, created, body)).lastrowid
 
     def update_mail(self, mail_id, title, category, due, done, path):
         self._run("UPDATE mails SET title=?, category=?, due=?, done=?, path=? WHERE id=?",
@@ -125,6 +136,9 @@ class Store:
             db.executemany("INSERT INTO messages(conversation_id, role, content) VALUES(?,?,?)",
                            [(conversation_id, "user", question), (conversation_id, "assistant", answer)])
         return conversation_id
+
+    def rename_conversation(self, conversation_id, title):
+        self._run("UPDATE conversations SET title=? WHERE id=?", title, conversation_id)
 
     def delete_conversation(self, conversation_id):
         self._run("DELETE FROM messages WHERE conversation_id=?", conversation_id)
@@ -198,7 +212,7 @@ class Store:
         soon = (today + timedelta(3)).isoformat()
         if mails := [f"{m['title']}({m['due']})" for m in self.mails()
                      if m["due"] and not m["done"] and m["due"] <= soon]:
-            lines.append(f"📮 期限が近い郵便物: {'、'.join(mails)}")
+            lines.append(f"📄 期限が近い書類: {'、'.join(mails)}")
         return "\n".join(lines)
 
     def claim_notification(self, today):

@@ -66,6 +66,8 @@ main:has(.composer){padding-bottom:4rem}
 .crop polygon{fill:#2f6b5233;stroke:#2f6b52;stroke-width:3;vector-effect:non-scaling-stroke}
 .dot{position:absolute;width:44px;height:44px;margin:-22px;border-radius:50%;background:#fff8;border:3px solid var(--accent);touch-action:none;padding:0}
 .open{display:flex;align-items:center;text-decoration:none}.only{display:block;width:100%;margin:.6rem 0 0}
+.lens{position:absolute;width:130px;height:130px;border-radius:50%;border:3px solid var(--accent);box-shadow:0 4px 14px #0006;pointer-events:none;z-index:2}
+.lens[hidden]{display:none}.who{font-size:.8rem;color:var(--sub);margin:.8rem 0 -.2rem .3rem}
 #error{color:var(--warn);margin:.5rem 0 0;min-height:1.5em}
 #toast{position:fixed;left:1rem;right:1rem;bottom:calc(5.5rem + env(safe-area-inset-bottom));max-width:32rem;margin:auto;background:var(--text);color:var(--bg);
   border-radius:12px;padding:.4rem .4rem .4rem 1rem;display:flex;align-items:center;gap:.5rem}
@@ -83,7 +85,7 @@ try { db = JSON.parse(localStorage.getItem(KEY)) || db; } catch {}
 let server = false, queue = Promise.resolve();
 let messages = [], conversation = null, conversations = [], memories = [];
 let draft = "", waiting = false;
-let mail = {categories: [], folder: "", items: []}, shots = [], editing = null, busy = "";
+let mail = {categories: [], folder: "", inbox: "", items: []}, shots = [], editing = null, busy = "", search = "";
 const HEADERS = {"x-yamori": "1", "content-type": "application/json"};
 const TABLES = ["shopping", "chores", "garbage"];
 let tab = "home", toastTimer;
@@ -195,9 +197,11 @@ const views = {
       return names.length && el("div", {className: "row"}, text(names.join("、"), label + "のゴミ"));
     }).filter(Boolean);
     const buy = db.shopping.filter(i => !i.done).length;
+    const urgent = mail.items.filter(m => m.due && !m.done && m.due <= ymd(addDays(7))).sort((a, b) => a.due < b.due ? -1 : 1);
     return [el("h1", {textContent: (now.getMonth() + 1) + "月" + now.getDate() + "日(" + WD[weekday(now)] + ")"}),
       ...(garbage.length ? [heading("ゴミ"), list(garbage)] : []),
       ...(due.length ? [heading("やる家事"), list(due.map(c => choreRow(c)))] : []),
+      ...(urgent.length ? [heading("期限が近い書類"), list(urgent.map(mailRow))] : []),
       heading("くらし"), list([
         menuRow("買い物リスト", buy ? buy + "件" : "", () => go("shopping")),
         menuRow("家事", due.length ? due.length + "件やる時期" : "", () => go("chores")),
@@ -207,23 +211,32 @@ const views = {
       server && "PushManager" in window && addButton("この端末で通知を受け取る", subscribe)];
   },
   scan() {
-    const title = el("h1", {textContent: "撮る"});
+    const title = el("h1", {textContent: "書類"});
     if (!server) return [title, el("div", {className: "list"}, el("div", {className: "empty",
-      textContent: "郵便物の撮影は、Macで yamori を起動して、Macのアドレスを開くと使えます。"}))];
+      textContent: "書類の管理は、Macで yamori を起動して、Macのアドレスを開くと使えます。"}))];
     if (busy) return [title, el("p", {className: "hello", textContent: busy})];
     if (editing) return editor();
     const pick = el("input", {type: "file", accept: "image/*", capture: "environment", hidden: true,
       onchange: () => pick.files[0] && takeShot(pick.files[0])});
-    const rows = mail.items.map(m => el("div", {className: "row"},
-      el("button", {className: "body", style: "padding:0", onclick: () => mailSheet(m)},
-        text(m.title, m.category + (m.due ? "・期限 " + m.due + (m.done ? "(済)" : "") : "・" + m.created))),
-      el("a", {className: "pill open", textContent: "開く", href: "api/mail/" + m.id + "/file", target: "_blank"})));
-    return [title, pick,
-      addButton(shots.length ? "裏を撮る" : "郵便物の表を撮る", () => pick.click()),
+    const upload = el("input", {type: "file", accept: "application/pdf,image/jpeg,image/png", multiple: true, hidden: true,
+      onchange: () => importFiles([...upload.files])});
+    const results = el("div");
+    const show = (items) => results.replaceChildren(list(items.map(mailRow), search ? "見つかりません" : "まだありません"));
+    const box = el("input", {type: "text", value: search, placeholder: "書類を検索(中の文字も対象)", ariaLabel: "書類を検索",
+      oninput: async () => {
+        const q = search = box.value;
+        const res = await fetch("api/mail?q=" + encodeURIComponent(q), {cache: "no-store"});
+        if (res.ok && q === search) show((await res.json()).items);
+      }});
+    show(mail.items);
+    if (search) box.oninput();
+    return [title, pick, upload,
+      addButton(shots.length ? "裏を撮る" : "紙の書類を撮る(表)", () => pick.click()),
       shots.length && el("button", {className: "pill only", textContent: "裏はないので、このまま保存", onclick: () => saveMail()}),
       shots.length && el("button", {className: "danger wide", textContent: "撮り直す", onclick: () => { shots = []; render(); }}),
-      heading("保存した郵便物"), list(rows, "まだありません"),
-      el("p", {className: "note", textContent: "保存先: " + mail.folder})];
+      !shots.length && el("button", {className: "pill only", textContent: "PDFや画像を取り込む", onclick: () => upload.click()}),
+      heading("保存した書類"), el("div", {className: "add"}, box), results,
+      el("p", {className: "note", textContent: "保存先: " + mail.folder + " / このフォルダに置いたPDFや画像は自動で取り込みます: " + mail.inbox})];
   },
   robot() {
     return [el("h1", {textContent: "ロボット"}), el("div", {className: "list"},
@@ -266,7 +279,7 @@ const views = {
     const bar = el("div", {className: "chatbar"},
       el("button", {className: "pill", textContent: "履歴", disabled: waiting, onclick: () => go("history")}),
       el("button", {className: "pill", textContent: "新しい会話", disabled: waiting, onclick: () => { conversation = null; messages = []; render(); }}));
-    const log = el("div", {}, ...messages.map(m => el("p", {className: "bubble " + m.role, textContent: m.content})),
+    const log = el("div", {}, ...messages.flatMap(m => [m.role === "assistant" && el("div", {className: "who", textContent: "🦎 yamori"}), el("p", {className: "bubble " + m.role, textContent: m.content})]).filter(Boolean),
       waiting && el("p", {className: "bubble assistant", textContent: "考え中…"}));
     const input = el("textarea", {value: draft, rows: 1, placeholder: "yamoriに話しかける", maxLength: 2000,
       ariaLabel: "yamoriに話しかける", oninput: () => draft = input.value});
@@ -333,20 +346,41 @@ function editor() {
   const box = el("div", {className: "crop"}, el("img", {src: editing.image, alt: "撮った写真"}), svg);
   const dots = editing.corners.map((_, i) => {
     const dot = el("button", {type: "button", className: "dot", ariaLabel: "角" + (i + 1)});
-    dot.onpointerdown = (e) => { dot.setPointerCapture(e.pointerId); };
+    dot.onpointerdown = (e) => { dot.setPointerCapture(e.pointerId); magnify(i); };
+    dot.onpointerup = dot.onpointercancel = () => lens.hidden = true;
     dot.onpointermove = (e) => {
       if (!dot.hasPointerCapture(e.pointerId)) return;
       const r = box.getBoundingClientRect(), clamp = (v) => Math.min(1, Math.max(0, v));
       editing.corners[i] = [clamp((e.clientX - r.left) / r.width), clamp((e.clientY - r.top) / r.height)];
       place();
+      magnify(i);
     };
     return dot;
   });
+  // 指で隠れる角を、少し離れた所に大きく映す
+  const lens = el("canvas", {className: "lens", width: 260, height: 260, hidden: true});
+  function magnify(i) {
+    const img = box.querySelector("img"), [x, y] = editing.corners[i], g = lens.getContext("2d");
+    if (!img.naturalWidth) return;
+    const span = img.naturalWidth / 8; // 映す範囲
+    g.fillStyle = "#000";
+    g.fillRect(0, 0, 260, 260);
+    g.drawImage(img, x * img.naturalWidth - span / 2, y * img.naturalHeight - span / 2, span, span, 0, 0, 260, 260);
+    g.strokeStyle = "#ff3b30";
+    g.lineWidth = 2;
+    g.beginPath(); g.moveTo(130, 90); g.lineTo(130, 170); g.moveTo(90, 130); g.lineTo(170, 130); g.stroke();
+    const w = box.clientWidth, h = box.clientHeight;
+    lens.style.left = Math.min(w - 130, Math.max(0, x * w - 65)) + "px";
+    // 上に出すと画面の外になる時は下に出す
+    const above = y * h - 180;
+    lens.style.top = (above + box.getBoundingClientRect().top < 0 ? y * h + 60 : above) + "px";
+    lens.hidden = false;
+  }
   function place() {
     shape.setAttribute("points", editing.corners.map(([x, y]) => x * 100 + "," + y * 100).join(" "));
     dots.forEach((d, i) => { d.style.left = editing.corners[i][0] * 100 + "%"; d.style.top = editing.corners[i][1] * 100 + "%"; });
   }
-  box.append(...dots);
+  box.append(...dots, lens);
   place();
   return [el("h1", {textContent: shots.length ? "裏の角を確認" : "表の角を確認"}),
     el("p", {className: "note", textContent: editing.found ? "ずれていたら丸を動かしてください" : "角が見つかりませんでした。丸を紙の角に合わせてください"}),
@@ -381,13 +415,39 @@ function mailSheet(m) {
   const category = el("select", {name: "category"}, ...mail.categories.map(c => el("option", {textContent: c, selected: c === m.category})));
   const due = el("input", {type: "date", name: "due", value: m.due || ""});
   const done = el("input", {type: "checkbox", name: "done", checked: !!m.done});
-  openSheet("郵便物", [el("p", {textContent: m.summary}), field("名前", name), field("分類", category), field("期限", due),
+  openSheet("書類", [el("p", {textContent: m.summary}), field("名前", name), field("分類", category), field("期限", due),
     el("label", {className: "field"}, done, " 対応した(通知しない)")],
     (data) => {
       const title = data.get("name").trim();
       if (!title) return "名前を入力してください";
       request("PUT", "mail/" + m.id, {title, category: data.get("category"), due: data.get("due") || null, done: data.has("done")});
     }, () => { if (confirm("「" + m.title + "」をごみ箱フォルダに移しますか?")) request("DELETE", "mail/" + m.id); });
+}
+
+const mailRow = (m) => el("div", {className: "row"},
+  el("button", {className: "body", style: "padding:0", onclick: () => mailSheet(m)},
+    text(m.title, m.category + (m.due ? "・期限 " + m.due + (m.done ? "(済)" : "") : "・" + m.created))),
+  el("a", {className: "pill open", textContent: "開く", href: "api/mail/" + m.id + "/file", target: "_blank"}));
+
+async function importFiles(files) {
+  let failed = 0;
+  for (const [i, file] of files.entries()) {
+    busy = "取り込んで整理しています… " + (i + 1) + "/" + files.length; render();
+    try {
+      const data = await new Promise((ok, ng) => {
+        const reader = new FileReader();
+        reader.onload = () => ok(reader.result);
+        reader.onerror = ng;
+        reader.readAsDataURL(file);
+      });
+      const res = await fetch("api/mail/import", {method: "POST", headers: HEADERS, body: JSON.stringify({name: file.name, data})});
+      if (!res.ok) throw new Error(res.status);
+    } catch { failed++; }
+  }
+  busy = "";
+  await pull();
+  render();
+  notice(failed ? failed + "件は取り込めませんでした" : "取り込みました");
 }
 
 const bottom = () => scrollTo(0, document.body.scrollHeight);
@@ -413,6 +473,7 @@ async function send() {
   waiting = false;
   await pull();
   render(); bottom();
+  setTimeout(pull, 8000); // 題名が付け直されるのを読み込む
 }
 
 async function openConversation(id) {
@@ -500,7 +561,7 @@ function garbageSheet(g) {
 
 const TABS = [["home", "ホーム", "M3 11l9-7 9 7M5 10v10h14V10"],
   ["chat", "チャット", "M4 5h16v11H9l-5 4z"],
-  ["scan", "撮る", "M4 8h3l2-3h6l2 3h3v11H4zM12 16a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"],
+  ["scan", "書類", "M4 8h3l2-3h6l2 3h3v11H4zM12 16a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"],
   ["robot", "ロボット", "M6 8h12v11H6zM12 8V4M9 13h.01M15 13h.01M3 12v4M21 12v4"]];
 const PARENT = {shopping: "home", chores: "home", garbage: "home", memory: "home", history: "chat"};
 function go(id) { tab = id; $("toast").hidden = true; render(); scrollTo(0, 0); }

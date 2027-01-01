@@ -1,4 +1,6 @@
+import asyncio
 import base64
+import time
 from datetime import date
 
 import cv2
@@ -6,10 +8,19 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
+from yamori import scan
 from yamori.app import create_app
 from yamori.store import Store, collects_on
 
 H = {"x-yamori": "1"}
+
+
+@pytest.fixture(autouse=True)
+def isolated(monkeypatch, tmp_path):
+    async def no_title(messages):
+        return ""
+    monkeypatch.setattr("yamori.app.make_title", no_title)
+    monkeypatch.setenv("YAMORI_MAIL_DIR", str(tmp_path / "mail"))
 
 
 @pytest.fixture
@@ -168,7 +179,7 @@ def test_scan_and_mail(client, monkeypatch, tmp_path):
     assert mail["path"].startswith("支払い/") and mail["path"].endswith("_電気代_1月.pdf")
     assert (tmp_path / "mail" / mail["path"]).read_bytes().startswith(b"%PDF")
     assert client.get(f"/api/mail/{mail['id']}/file").status_code == 200
-    assert "期限が近い郵便物" in client.get("/api/state").json()["message"]
+    assert "期限が近い書類" in client.get("/api/state").json()["message"]
 
     edit = {"title": "電気", "category": "お知らせ", "due": None, "done": True}
     assert client.put(f"/api/mail/{mail['id']}", json=edit, headers=H).status_code == 204
@@ -185,3 +196,53 @@ def test_password(client, monkeypatch):
     assert client.get("/").status_code == 401
     good = base64.b64encode("a:ひみつ".encode()).decode()
     assert client.get("/api/state", headers={"authorization": "Basic " + good}).status_code == 200
+
+
+def test_import_search_and_title(client, monkeypatch, tmp_path):
+    async def fake(messages, tools=None, format=None):
+        return {"content": '{"title": "火災保険の証券", "category": "保険・医療", "due": "", "summary": "火災保険"}'}
+    monkeypatch.setattr("yamori.scan.ask_ollama", fake)
+    png = cv2.imencode(".png", np.full((200, 100, 3), 255, np.uint8))[1].tobytes()
+    body = {"name": "a.png", "data": base64.b64encode(png).decode()}
+    assert client.post("/api/mail/import", json=body, headers=H).status_code == 201
+    assert len(client.get("/api/mail", params={"q": "火災"}).json()["items"]) == 1
+    assert client.get("/api/mail", params={"q": "車検"}).json()["items"] == []
+    bad = {"name": "a.exe", "data": "AAAA"}
+    assert client.post("/api/mail/import", json=bad, headers=H).status_code == 422
+
+    inbox = tmp_path / "mail" / "_受け取り"
+    inbox.mkdir()
+    (inbox / "b.png").write_bytes(png)
+    (inbox / "c.pdf").write_bytes(b"broken")
+    store = Store(tmp_path / "t.db")
+    asyncio.run(scan.import_inbox(store, date(2027, 1, 1), time.time() + 60))
+    assert len(store.mails()) == 2
+    assert (tmp_path / "mail" / "_取り込み済み" / "b.png").exists()
+    assert (tmp_path / "mail" / "_読めなかった" / "c.pdf").exists()
+
+    async def answer(messages):
+        return {"content": "はい"}
+
+    async def title(messages):
+        return "保険の相談"
+    monkeypatch.setattr("yamori.chat.ask_ollama", answer)
+    monkeypatch.setattr("yamori.app.make_title", title)
+    client.post("/api/chat", json={"content": "保険について"}, headers=H)
+    assert client.get("/api/conversations").json()[0]["title"] == "保険の相談"
+
+
+def test_apple_corners_are_flipped():
+    class Point:
+        def __init__(self, x, y):
+            self.x, self.y = x, y
+
+    class Found:
+        confidence = lambda self: 0.9
+        topLeft = lambda self: Point(0.1, 0.9)
+        topRight = lambda self: Point(0.8, 0.9)
+        bottomRight = lambda self: Point(0.8, 0.2)
+        bottomLeft = lambda self: Point(0.1, 0.2)
+
+    assert scan.apple_corners([Found()])[0] == pytest.approx([0.1, 0.1])
+    assert scan.apple_corners([Found()])[2] == pytest.approx([0.8, 0.8])
+    assert scan.apple_corners([]) is None
