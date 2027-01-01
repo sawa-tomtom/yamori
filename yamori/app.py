@@ -393,18 +393,6 @@ def create_app(db_path=None):
     async def organize_memories():
         await memory.organize(store)
 
-    @app.get("/api/memory-originals")
-    def memory_originals():
-        return store.originals()
-
-    @app.post("/api/memory-originals/{original_id}/restore", status_code=204)
-    def restore_memory(original_id: int):
-        found(store.restore_memory(original_id))
-
-    @app.delete("/api/memory-originals/{original_id}", status_code=204)
-    def delete_original(original_id: int):
-        found(store.delete_original(original_id))
-
     @app.get("/api/memory-categories")
     def memory_categories():
         return memory.CATEGORIES

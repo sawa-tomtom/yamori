@@ -86,7 +86,7 @@ let db = {next: 1, shopping: [], chores: [], garbage: []};
 try { db = JSON.parse(localStorage.getItem(KEY)) || db; } catch {}
 let server = false, queue = Promise.resolve();
 let messages = [], conversation = null, conversations = [], memories = [];
-let draft = "", waiting = false, greeting = null, profile = "", categories = [], originals = [], notifyInfo = {topic: "", hours: []};
+let draft = "", waiting = false, greeting = null, profile = "", categories = [], notifyInfo = {topic: "", hours: []};
 let mail = {categories: [], folder: "", inbox: "", items: []}, shots = [], editing = null, busy = "", search = "";
 const HEADERS = {"x-yamori": "1", "content-type": "application/json"};
 const TABLES = ["shopping", "chores", "garbage"];
@@ -165,7 +165,6 @@ async function pull() {
     [greeting, notifyInfo] = [s.greeting, await get("notify")];
     profile = (await get("profile")).text;
     categories = await get("memory-categories");
-    originals = await get("memory-originals");
     render();
     return true;
   } catch { return false; }
@@ -284,11 +283,7 @@ const views = {
         e.target.textContent = "整理中…(少し時間がかかります)";
         await request("POST", "memories/organize");
         render(); // 変化がなくてもボタンを戻す
-      }),
-      ...(originals.length ? [heading("分ける前の文章(おかしければ戻せます)"), list(originals.slice(0, 10).map(o =>
-        el("div", {className: "row"}, text(o.text), el("button", {className: "pill", textContent: "戻す",
-          onclick: () => request("POST", "memory-originals/" + o.id + "/restore")}),
-          el("button", {className: "x", textContent: "×", ariaLabel: "元の文章を削除", onclick: () => request("DELETE", "memory-originals/" + o.id)}))))] : [])];
+      })];
   },
   shopping() {
     const input = el("input", {type: "text", placeholder: "買うものを入力", maxLength: 100, enterKeyHint: "done", ariaLabel: "買うもの"});

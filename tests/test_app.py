@@ -341,7 +341,7 @@ def test_classify(monkeypatch, tmp_path):
     assert [m["category"] for m in s.memories()] == ["好き・苦手", "その他"]
 
 
-def test_split_and_restore(monkeypatch, tmp_path):
+def test_split(monkeypatch, tmp_path):
     async def fake(messages, tools=None, format=None):
         return {"content": '{"items": [{"text": "大学生", "category": "仕事・学校"}, {"text": "辛いものが苦手", "category": "好き・苦手"}]}'}
     monkeypatch.setattr("yamori.memory.ask_ollama", fake)
@@ -350,8 +350,5 @@ def test_split_and_restore(monkeypatch, tmp_path):
     s.add_memory(long)
     asyncio.run(real_split(s))
     assert [(m["text"], m["category"]) for m in s.memories()] == [("大学生", "仕事・学校"), ("辛いものが苦手", "好き・苦手")]
-    assert s.restore_memory(s.originals()[0]["id"]) == 1
-    assert s.delete_original(999) == 0
-    assert [m["text"] for m in s.memories()] == [long]
-    asyncio.run(real_split(s))  # 戻したものは分け直さない
-    assert len(s.memories()) == 1
+    asyncio.run(real_split(s))  # 分けたものは分け直さない
+    assert len(s.memories()) == 2
