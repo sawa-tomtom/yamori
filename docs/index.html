@@ -7,13 +7,11 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="gecko-180.png">
 <link rel="icon" href="gecko-192.png">
-<meta name="theme-color" content="#f5f6f3" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#121513" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#faf6ec">
+<meta name="color-scheme" content="light">
 <style>
-:root{color-scheme:light dark;--bg:#f5f6f3;--card:#fff;--text:#1c221f;--sub:#6b736e;--line:#e4e7e2;
-  --accent:#1f6f54;--on:#fff;--soft:#e4efe9;--warn:#b4530a}
-@media (prefers-color-scheme:dark){:root{--bg:#121513;--card:#1c201e;--text:#e9ede9;--sub:#9aa39d;--line:#2d332f;
-  --accent:#5cbd97;--on:#0d1f18;--soft:#1f332b;--warn:#f0a35e}}
+:root{color-scheme:light;--bg:#faf6ec;--card:#fffdf7;--text:#2b2a24;--sub:#7a766a;--line:#ebe4d3;
+  --accent:#2f6b52;--on:#fffdf7;--soft:#ebefdf;--warn:#a8500c}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,sans-serif;
   padding:env(safe-area-inset-top) 0 calc(6rem + env(safe-area-inset-bottom))}
@@ -55,7 +53,14 @@ dialog h3{margin:0 0 .8rem}label.field{display:block;font-size:.85rem;color:var(
 .danger{color:var(--warn);min-height:48px;padding:0 .5rem}
 .bubble{margin:.5rem 0;padding:.7rem .9rem;border-radius:16px;background:var(--card);white-space:pre-wrap;overflow-wrap:anywhere}
 .bubble.user{margin-left:2.5rem;background:var(--soft)}
-.composer{position:sticky;bottom:calc(4.6rem + env(safe-area-inset-bottom));margin-top:1rem;background:var(--bg);padding:.4rem 0}
+.composer{position:fixed;left:0;right:0;bottom:calc(4.3rem + env(safe-area-inset-bottom));max-width:34rem;margin:auto;background:var(--bg);padding:.5rem 1rem;display:flex;gap:.5rem;align-items:end}
+textarea{flex:1;font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:22px;padding:.7rem 1rem;resize:none;field-sizing:content;max-height:8rem;min-height:48px}
+textarea:focus-visible{outline:2px solid var(--accent)}
+main:has(.composer){padding-bottom:4rem}
+.top{display:flex;align-items:center;justify-content:space-between}.chatbar{display:flex}.chatbar .pill{margin:0 0 0 .5rem}
+.hello{text-align:center;color:var(--sub);margin-top:30vh}
+.back{color:var(--accent);padding:.8rem 0 0;font-weight:600}
+.menu{display:flex;justify-content:space-between;align-items:center;min-height:60px}.note{color:var(--sub)}
 #error{color:var(--warn);margin:.5rem 0 0;min-height:1.5em}
 #toast{position:fixed;left:1rem;right:1rem;bottom:calc(5.5rem + env(safe-area-inset-bottom));max-width:32rem;margin:auto;background:var(--text);color:var(--bg);
   border-radius:12px;padding:.4rem .4rem .4rem 1rem;display:flex;align-items:center;gap:.5rem}
@@ -71,11 +76,11 @@ const WD = "月火水木金土日";
 let db = {next: 1, shopping: [], chores: [], garbage: []};
 try { db = JSON.parse(localStorage.getItem(KEY)) || db; } catch {}
 let server = false, queue = Promise.resolve();
-const chat = []; // {role, content}。画面を閉じると消える
-let draft = "", waiting = false;
+let messages = [], conversation = null, conversations = [], memories = [];
+let draft = "", waiting = false, loading = null;
 const HEADERS = {"x-yamori": "1", "content-type": "application/json"};
 const TABLES = ["shopping", "chores", "garbage"];
-let tab = "today", toastTimer;
+let tab = "home", toastTimer;
 
 const $ = (id) => document.getElementById(id);
 function el(tag, props = {}, ...children) {
@@ -145,6 +150,8 @@ async function pull() {
     db = {next: 1, shopping: s.shopping.map(i => ({...i, done: !!i.done})),
       chores: s.chores.map(({days_left, ...c}) => c), garbage: s.garbage};
     server = true;
+    const get = async (path) => (await fetch("api/" + path, {cache: "no-store"})).json();
+    [conversations, memories] = await Promise.all([get("conversations"), get("memories")]);
     render();
     return true;
   } catch { return false; }
@@ -174,19 +181,38 @@ function shoppingRows(items) {
 }
 
 const views = {
-  today() {
+  home() {
     const now = new Date();
+    const due = db.chores.filter(c => daysLeft(c) <= 0).sort((a, b) => daysLeft(a) - daysLeft(b));
     const garbage = [["今日", 0], ["明日", 1]].map(([label, n]) => {
       const names = garbageOn(addDays(n));
-      return el("div", {className: "row"}, text(names.join("、") || "収集なし", label + "のゴミ"));
-    });
-    const due = db.chores.filter(c => daysLeft(c) <= 0).sort((a, b) => daysLeft(a) - daysLeft(b));
-    const buy = db.shopping.filter(i => !i.done);
+      return names.length && el("div", {className: "row"}, text(names.join("、"), label + "のゴミ"));
+    }).filter(Boolean);
+    const buy = db.shopping.filter(i => !i.done).length;
     return [el("h1", {textContent: (now.getMonth() + 1) + "月" + now.getDate() + "日(" + WD[weekday(now)] + ")"}),
-      heading("ゴミ"), list(garbage),
-      heading("やる家事"), list(due.map(c => choreRow(c)), "今日やる家事はありません"),
-      heading("買うもの"), list(shoppingRows(buy), "買うものはありません"),
+      ...(garbage.length ? [heading("ゴミ"), list(garbage)] : []),
+      ...(due.length ? [heading("やる家事"), list(due.map(c => choreRow(c)))] : []),
+      heading("くらし"), list([
+        menuRow("買い物リスト", buy ? buy + "件" : "", () => go("shopping")),
+        menuRow("家事", due.length ? due.length + "件やる時期" : "", () => go("chores")),
+        menuRow("ゴミの日", "", () => go("garbage"))]),
+      server && heading("yamoriが覚えていること"),
+      server && list([menuRow("覚えていること", memories.length + "件", () => go("memory"))]),
       server && "PushManager" in window && addButton("この端末で通知を受け取る", subscribe)];
+  },
+  robot() {
+    return [el("h1", {textContent: "ロボット"}), el("div", {className: "list"},
+      el("div", {className: "empty", textContent: "準備中です。SwitchBotなどを、ここから操作できるようにする予定です。"}))];
+  },
+  memory() {
+    const input = el("input", {type: "text", placeholder: "例: 辛いものが苦手", maxLength: 200, ariaLabel: "覚えてほしいこと"});
+    const form = el("form", {className: "add", onsubmit: async (e) => {
+      e.preventDefault();
+      if (input.value.trim()) await request("POST", "memories", {text: input.value.trim()});
+    }}, input, el("button", {className: "primary", textContent: "追加", style: "flex:none"}));
+    const rows = memories.map(m => el("div", {className: "row"}, text(m.text),
+      el("button", {className: "x", textContent: "×", ariaLabel: m.text + "を忘れる", onclick: () => request("DELETE", "memories/" + m.id)})));
+    return [back(), el("h1", {textContent: "覚えていること"}), form, list(rows, "まだありません。チャットで自分のことを話すと増えていきます。")];
   },
   shopping() {
     const input = el("input", {type: "text", placeholder: "買うものを入力", maxLength: 100, enterKeyHint: "done", ariaLabel: "買うもの"});
@@ -198,25 +224,42 @@ const views = {
       $("main").querySelector("input").focus(); // 続けて入力できるように
     }}, input, el("button", {className: "primary", textContent: "追加", style: "flex:none"}));
     const buy = db.shopping.filter(i => !i.done), done = db.shopping.filter(i => i.done);
-    return [el("h1", {textContent: "買い物"}), form, list(shoppingRows(buy), "買うものはありません"),
+    return [back(), el("h1", {textContent: "買い物"}), form, list(shoppingRows(buy), "買うものはありません"),
       ...(done.length ? [heading("買ったもの"), list(shoppingRows(done)),
         el("button", {className: "danger wide", textContent: "買ったものをまとめて消す", onclick: () =>
           change(() => db.shopping = db.shopping.filter(i => !i.done), "買ったものを消しました")})] : [])];
   },
   chores() {
     const rows = [...db.chores].sort((a, b) => daysLeft(a) - daysLeft(b)).map(c => choreRow(c, true));
-    return [el("h1", {textContent: "家事"}), list(rows, "掃除や交換など、くり返す家事を登録します"),
+    return [back(), el("h1", {textContent: "家事"}), list(rows, "掃除や交換など、くり返す家事を登録します"),
       addButton("家事を追加", () => choreSheet())];
   },
   chat() {
-    const log = el("div", {}, ...chat.map(m => el("p", {className: "bubble " + m.role, textContent: m.content})),
+    const title = el("h1", {textContent: "チャット"});
+    if (!server) return [title, el("div", {className: "list"}, el("div", {className: "empty",
+      textContent: "チャットは、Macで yamori を起動して、Macのアドレスを開くと使えます。"}))];
+    const bar = el("div", {className: "chatbar"},
+      el("button", {className: "pill", textContent: "履歴", disabled: waiting, onclick: () => go("history")}),
+      el("button", {className: "pill", textContent: "新しい会話", disabled: waiting, onclick: () => { conversation = null; messages = []; render(); }}));
+    const log = el("div", {}, ...messages.map(m => el("p", {className: "bubble " + m.role, textContent: m.content})),
       waiting && el("p", {className: "bubble assistant", textContent: "考え中…"}));
-    const input = el("input", {type: "text", value: draft, placeholder: "相談や、買い物のメモ", maxLength: 500,
-      enterKeyHint: "send", ariaLabel: "yamoriに話しかける", oninput: () => draft = input.value});
-    const form = el("form", {className: "add composer", onsubmit: (e) => { e.preventDefault(); send(); }},
-      input, el("button", {className: "primary", textContent: "送る", style: "flex:none", disabled: waiting}));
-    return [el("h1", {textContent: "相談"}),
-      chat.length ? log : el("div", {className: "list"}, el("div", {className: "empty", textContent: "「明日なにしよう」「牛乳なくなった」など、話しかけてください"})), form];
+    const input = el("textarea", {value: draft, rows: 1, placeholder: "yamoriに話しかける", maxLength: 2000,
+      ariaLabel: "yamoriに話しかける", oninput: () => draft = input.value});
+    const form = el("form", {className: "composer", onsubmit: (e) => { e.preventDefault(); send(); }},
+      input, el("button", {className: "primary", textContent: "送る", disabled: waiting}));
+    return [el("div", {className: "top"}, title, bar),
+      messages.length || waiting ? log : el("p", {className: "hello", textContent: "なんでも話しかけてね"}), form];
+  },
+  history() {
+    const rows = conversations.map(c => el("div", {className: "row"},
+      el("button", {className: "body", textContent: c.title, onclick: () => openConversation(c.id)}),
+      el("button", {className: "x", textContent: "×", ariaLabel: c.title + "を削除", onclick: async (e) => {
+        const b = e.target;
+        if (b.textContent !== "削除?") return b.textContent = "削除?";
+        if (conversation === c.id) { conversation = null; messages = []; }
+        await request("DELETE", "conversations/" + c.id);
+      }})));
+    return [back("chat"), el("h1", {textContent: "会話の履歴"}), list(rows, "まだ会話がありません")];
   },
   garbage() {
     const week = [0, 1, 2, 3, 4, 5, 6].map(n => {
@@ -226,31 +269,49 @@ const views = {
     }).filter(Boolean);
     const rows = db.garbage.map(g => el("div", {className: "row"}, el("button", {className: "body", style: "padding:0", onclick: () => garbageSheet(g)},
       text(g.name, (g.weeks.length ? "第" + g.weeks.join("・") : "毎週") + " " + g.weekdays.map(d => WD[d]).join("・") + "曜"))));
-    return [el("h1", {textContent: "ゴミの日"}), heading("これから7日間"), list(week, "収集の予定はありません"),
+    return [back(), el("h1", {textContent: "ゴミの日"}), heading("これから7日間"), list(week, "収集の予定はありません"),
       heading("登録した曜日(押すと変更)"), list(rows, "まだ登録がありません"), addButton("ゴミの日を追加", () => garbageSheet())];
   },
 };
 
+const bottom = () => scrollTo(0, document.body.scrollHeight);
+
 async function send() {
   const content = draft.trim();
   if (!content || waiting) return;
-  const history = chat.filter(m => !m.error).slice(-8).map(m => ({role: m.role, content: m.content.slice(0, 2000)}));
-  chat.push({role: "user", content});
-  draft = ""; waiting = true; render(); scrollTo(0, document.body.scrollHeight);
+  messages.push({role: "user", content});
+  draft = ""; waiting = true; render(); bottom();
   try {
     await queue;
     const res = await fetch("api/chat", {method: "POST", headers: HEADERS,
-      body: JSON.stringify({messages: [...history, {role: "user", content}]})});
+      body: JSON.stringify({content, conversation_id: conversation})});
     const data = await res.json();
     if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "失敗しました (" + res.status + ")");
-    // ✅ の行はアプリが実際に行った操作
-    chat.push({role: "assistant", content: [...data.actions.map(a => "✅ " + a), data.reply].filter(Boolean).join("\n") || "(返事がありません)"});
+    conversation = data.conversation_id;
+    try { localStorage.setItem("yamori-conversation", conversation); } catch {}
+    messages.push({role: "assistant", content: data.answer});
   } catch (e) {
-    chat.push({role: "assistant", content: "⚠️ " + e.message, error: true});
+    messages.push({role: "assistant", content: "⚠️ " + e.message});
+    draft = content; // もう一度送れるように残す
   }
   waiting = false;
   await pull();
-  render(); scrollTo(0, document.body.scrollHeight);
+  render(); bottom();
+}
+
+async function openConversation(id) {
+  const res = await fetch("api/conversations/" + id, {cache: "no-store"});
+  if (!res.ok) return;
+  messages = await res.json();
+  conversation = messages.length ? id : null;
+  tab = "chat"; render(); bottom();
+}
+
+// 覚えたことや会話の変更を送って、読み直す
+async function request(method, path, body) {
+  const res = await fetch("api/" + path, {method, headers: HEADERS, body: body && JSON.stringify(body)});
+  if (!res.ok) notice("保存できませんでした");
+  await pull();
 }
 
 async function subscribe() {
@@ -321,12 +382,17 @@ function garbageSheet(g) {
     }, remover("garbage", g));
 }
 
-const TABS = [["today", "今日", "M3 11l9-7 9 7M5 10v10h14V10"],
-  ["shopping", "買い物", "M3 4h2l2.5 11h10l2.5-8H6.5M9 20h.01M17 20h.01"],
-  ["chores", "家事", "M4 12a8 8 0 1 0 2.5-5.8M4 4v4h4M9 12l2 2 4-4"],
-  ["garbage", "ゴミ", "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"]];
+const TABS = [["home", "ホーム", "M3 11l9-7 9 7M5 10v10h14V10"],
+  ["chat", "チャット", "M4 5h16v11H9l-5 4z"],
+  ["robot", "ロボット", "M6 8h12v11H6zM12 8V4M9 13h.01M15 13h.01M3 12v4M21 12v4"]];
+const PARENT = {shopping: "home", chores: "home", garbage: "home", memory: "home", history: "chat"};
+function go(id) { tab = id; $("toast").hidden = true; render(); scrollTo(0, 0); }
+const back = (to = "home") => el("button", {className: "back", textContent: "‹ " + (to === "chat" ? "チャット" : "ホーム"), onclick: () => go(to)});
+const menuRow = (title, note, fn) => el("div", {className: "row"}, el("button", {className: "body menu", onclick: fn},
+  el("span", {textContent: title}), el("span", {className: "note", textContent: note + " ›"})));
+
 function addTab([id, label, path]) {
-  const b = el("button", {id: "tab-" + id, onclick: () => { tab = id; $("toast").hidden = true; render(); scrollTo(0, 0); }});
+  const b = el("button", {id: "tab-" + id, onclick: () => go(id)});
   b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + path + '"/></svg>' + label;
   $("nav").append(b);
 }
@@ -334,7 +400,7 @@ TABS.forEach(addTab);
 
 function render() {
   $("main").replaceChildren(...views[tab]());
-  for (const [id] of TABS) $("tab-" + id).ariaCurrent = id === tab ? "page" : null;
+  for (const [id] of TABS) $("tab-" + id).ariaCurrent = id === (PARENT[tab] || tab) ? "page" : null;
 }
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
@@ -345,11 +411,9 @@ document.addEventListener("visibilitychange", () => {
 render();
 pull().then((ok) => {
   if (!ok) return;
-  const tabInfo = ["chat", "相談", "M4 5h16v11H9l-5 4z"];
-  TABS.splice(1, 0, tabInfo);
-  addTab(tabInfo);
-  $("nav").insertBefore($("tab-chat"), $("tab-shopping"));
-  render();
+  let last = null;
+  try { last = Number(localStorage.getItem("yamori-conversation")); } catch {}
+  if (conversations.some(c => c.id === last)) openConversation(last).then(() => go(tab === "chat" ? "home" : tab));
 });
 </script>
 </html>

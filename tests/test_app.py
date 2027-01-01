@@ -98,10 +98,10 @@ def test_chat_runs_tools(client, monkeypatch):
         return next(replies)
     monkeypatch.setattr("yamori.chat.ask_ollama", fake)
 
-    body = {"messages": [{"role": "user", "content": "牛乳と卵がない。掃除した"}]}
+    body = {"content": "牛乳と卵がない。掃除した"}
     assert client.post("/api/chat", json=body, headers=H).json() == {
-        "reply": "やっておきました",
-        "actions": ["買い物リストに追加: 牛乳、卵", "家事を完了: 掃除"]}
+        "conversation_id": 1,
+        "answer": "✅ 買い物リストに追加: 牛乳、卵\n✅ 家事を完了: 掃除\nやっておきました"}
     state = client.get("/api/state").json()
     assert [i["name"] for i in state["shopping"]] == ["牛乳", "卵"]
     assert state["chores"][0]["days_left"] == 7
@@ -109,9 +109,34 @@ def test_chat_runs_tools(client, monkeypatch):
 
 def test_chat_without_ollama(client, monkeypatch):
     monkeypatch.setenv("YAMORI_OLLAMA_URL", "http://127.0.0.1:1")
-    body = {"messages": [{"role": "user", "content": "こんにちは"}]}
+    body = {"content": "こんにちは"}
     res = client.post("/api/chat", json=body, headers=H)
     assert res.status_code == 503
     assert "Ollama" in res.json()["detail"]
-    body = {"messages": [{"role": "system", "content": "x"}]}
-    assert client.post("/api/chat", json=body, headers=H).status_code == 422
+    assert client.get("/api/conversations").json() == []
+    assert client.post("/api/chat", json={"content": " "}, headers=H).status_code == 422
+
+
+def test_history_and_memory(client, monkeypatch):
+    seen = []
+    replies = iter([
+        {"role": "assistant", "content": "", "tool_calls": [
+            {"function": {"name": "remember", "arguments": {"fact": "辛いものが苦手"}}}]},
+        {"role": "assistant", "content": "覚えておくね"},
+        {"role": "assistant", "content": "シチューはどう？"}])
+
+    async def fake(messages):
+        seen.append(list(messages))
+        return next(replies)
+    monkeypatch.setattr("yamori.chat.ask_ollama", fake)
+
+    first = client.post("/api/chat", json={"content": "辛いの苦手なんだ"}, headers=H).json()
+    body = {"content": "晩ごはんは？", "conversation_id": first["conversation_id"]}
+    client.post("/api/chat", json=body, headers=H)
+    assert "辛いものが苦手" in seen[-1][0]["content"]
+    assert [m["content"] for m in seen[-1][1:]] == ["辛いの苦手なんだ", "✅ 覚えた: 辛いものが苦手\n覚えておくね", "晩ごはんは？"]
+    assert len(client.get("/api/conversations/1").json()) == 4
+    assert client.delete("/api/conversations/1", headers=H).status_code == 204
+    assert client.get("/api/conversations").json() == []
+    assert client.delete("/api/memories/1", headers=H).status_code == 204
+    assert client.get("/api/memories").json() == []

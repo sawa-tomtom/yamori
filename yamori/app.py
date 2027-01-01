@@ -4,7 +4,7 @@ import os
 from contextlib import asynccontextmanager
 from datetime import date, datetime
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -58,13 +58,13 @@ class Subscription(BaseModel):
     keys: Keys
 
 
-class Message(BaseModel):
-    role: Literal["user", "assistant"]
-    content: str = Field(min_length=1, max_length=2000)
-
-
 class Chat(BaseModel):
-    messages: list[Message] = Field(min_length=1, max_length=20)
+    content: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+    conversation_id: int | None = None
+
+
+class Memory(BaseModel):
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 
 
 def today():
@@ -149,10 +149,41 @@ def create_app(db_path=None):
 
     @app.post("/api/chat")
     async def talk(body: Chat):
+        past = store.messages(body.conversation_id) if body.conversation_id else []
+        history = [{"role": m["role"], "content": m["content"][:1000]} for m in past[-12:]]
         try:
-            return await chat(store, today(), [m.model_dump() for m in body.messages])
+            result = await chat(store, today(), [*history, {"role": "user", "content": body.content}])
         except ChatError as e:
             raise HTTPException(503, str(e))
+        # ✅ の行はアプリが実際に行った操作
+        answer = "\n".join(filter(None, [*("✅ " + a for a in result["actions"]), result["reply"]]))
+        answer = answer or "(返事がありません)"
+        return {"conversation_id": store.add_exchange(body.conversation_id, body.content, answer),
+                "answer": answer}
+
+    @app.get("/api/conversations")
+    def conversations():
+        return store.conversations()
+
+    @app.get("/api/conversations/{conversation_id}")
+    def conversation(conversation_id: int):
+        return store.messages(conversation_id)
+
+    @app.delete("/api/conversations/{conversation_id}", status_code=204)
+    def delete_conversation(conversation_id: int):
+        found(store.delete_conversation(conversation_id))
+
+    @app.get("/api/memories")
+    def memories():
+        return store.memories()
+
+    @app.post("/api/memories", status_code=201)
+    def add_memory(m: Memory):
+        store.add_memory(m.text)
+
+    @app.delete("/api/memories/{memory_id}", status_code=204)
+    def delete_memory(memory_id: int):
+        found(store.delete_memory(memory_id))
 
     @app.post("/api/shopping", status_code=201)
     def add_shopping(item: Item):

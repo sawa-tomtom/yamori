@@ -44,8 +44,8 @@ yamori は家に置いたPCで動かし、スマホからは [Tailscale](https:/
 
 **ログイン機能はありません。** `tailscale funnel` などでインターネットに公開しないでください。
 
-画面は GitHub Pages 版と同じ `docs/` を使います。PC版では「相談」タブが増え、
-データは PC に保存されます(GitHub Pages 版とは共有されません)。
+画面は GitHub Pages 版と同じ `docs/` を使います。PC版では「チャット」が使え、
+リスト・会話・覚えたことは PC の `yamori.db` に保存されます(GitHub Pages 版とは共有されません)。
 
 ## 通知
 

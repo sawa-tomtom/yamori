@@ -31,6 +31,8 @@ TOOLS = [
           {"id": {"type": "integer", "description": "買い物リストのID"}}),
     _tool("finish_chore", "家事を今日やったと記録する",
           {"id": {"type": "integer", "description": "家事のID"}}),
+    _tool("remember", "利用者本人について、今後の会話でも役立つことを覚える",
+          {"fact": {"type": "string", "description": "短い一文。例: 辛いものが苦手"}}),
 ]
 
 
@@ -51,6 +53,10 @@ def system_prompt(store, today):
         "買い物リストや家事の記録を変えるのは、頼まれたときや、事実を伝えられたとき"
         "(例: 牛乳がなくなった)だけです。変えるときは必ずツールを使います。",
         "天気、ニュース、店の情報は調べられません。必要なときはそう一言添えて、それ以外で提案します。",
+        "利用者が自分のこと(好み、仕事や学校、生活リズム、家族、持ち物、目標など)を話したら、"
+        "remember ツールで覚えます。覚え済みのこと、その場限りの話、パスワードなどの秘密は覚えません。",
+        "覚えていること(自然に活かし、わざわざ並べ立てない):",
+        *([f"- {m['text']}" for m in store.memories()[-50:]] or ["- まだなし"]),
         "家の記録は下のとおりです。書かれていないことを事実のように言わないでください。"
         "記録がないのは、未登録という意味かもしれません。",
         f"今日は {today.isoformat()}({WD[today.weekday()]})です。",
@@ -78,6 +84,12 @@ def run_tool(store, today, name, args):
             return "追加するものがありません(空、または登録済み)", None
         return "追加しました", f"買い物リストに追加: {'、'.join(added)}"
 
+    if name == "remember":
+        fact = str(args.get("fact") or "").strip()[:200]
+        if not fact or not store.add_memory(fact):
+            return "覚える内容がないか、覚え済みです", None
+        return "覚えました", f"覚えた: {fact}"
+
     targets = {"mark_bought": store.shopping(), "finish_chore": store.chores(today)}
     if name not in targets:
         return "そのツールはありません", None
@@ -102,7 +114,8 @@ async def ask_ollama(messages):
         async with httpx.AsyncClient(timeout=180, trust_env=False) as client:
             res = await client.post(f"{url}/api/chat", json={
                 "model": model, "messages": messages, "tools": TOOLS,
-                "stream": False, "think": False})
+                "stream": False, "think": False,
+                "options": {"num_ctx": 8192}})
     except httpx.TimeoutException:
         raise ChatError("返事に時間がかかりすぎました。小さいモデルを試してください。")
     except httpx.HTTPError:

@@ -12,6 +12,11 @@ CREATE TABLE IF NOT EXISTS chores(
 CREATE TABLE IF NOT EXISTS garbage(
   id INTEGER PRIMARY KEY, name TEXT NOT NULL,
   weekdays TEXT NOT NULL, weeks TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS conversations(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS messages(
+  id INTEGER PRIMARY KEY, conversation_id INTEGER NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS memories(id INTEGER PRIMARY KEY, text TEXT NOT NULL UNIQUE);
 CREATE TABLE IF NOT EXISTS sent(day TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS subscriptions(
   endpoint TEXT PRIMARY KEY, p256dh TEXT NOT NULL, auth TEXT NOT NULL);
@@ -78,6 +83,39 @@ class Store:
         row = {"id": item_id, **values}
         self._run(f"INSERT OR REPLACE INTO {table}({', '.join(row)}) "
                   f"VALUES({', '.join('?' * len(row))})", *row.values())
+
+    # 会話
+    def conversations(self):
+        return self._all("SELECT c.id, c.title FROM conversations c JOIN messages m "
+                         "ON m.conversation_id=c.id GROUP BY c.id ORDER BY MAX(m.id) DESC")
+
+    def messages(self, conversation_id):
+        return self._all("SELECT role, content FROM messages WHERE conversation_id=? ORDER BY id",
+                         conversation_id)
+
+    def add_exchange(self, conversation_id, question, answer):
+        """質問と返事をまとめて保存して、会話のIDを返す。"""
+        with self._db() as db:
+            if not db.execute("SELECT 1 FROM conversations WHERE id=?", (conversation_id,)).fetchone():
+                conversation_id = db.execute("INSERT INTO conversations(title) VALUES(?)",
+                                             (question[:30],)).lastrowid
+            db.executemany("INSERT INTO messages(conversation_id, role, content) VALUES(?,?,?)",
+                           [(conversation_id, "user", question), (conversation_id, "assistant", answer)])
+        return conversation_id
+
+    def delete_conversation(self, conversation_id):
+        self._run("DELETE FROM messages WHERE conversation_id=?", conversation_id)
+        return self._run("DELETE FROM conversations WHERE id=?", conversation_id)
+
+    # 覚えたこと
+    def memories(self):
+        return self._all("SELECT * FROM memories ORDER BY id")
+
+    def add_memory(self, text):
+        return self._run("INSERT OR IGNORE INTO memories(text) VALUES(?)", text)
+
+    def delete_memory(self, memory_id):
+        return self._run("DELETE FROM memories WHERE id=?", memory_id)
 
     # 買い物
     def shopping(self):
