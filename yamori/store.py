@@ -1,0 +1,124 @@
+"""データの保存と、アプリの「できること」。画面もLLM(予定)もここを呼ぶ。"""
+import sqlite3
+from contextlib import contextmanager
+from datetime import date, timedelta
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS shopping(
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS chores(
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL,
+  interval_days INTEGER NOT NULL, last_done TEXT);
+CREATE TABLE IF NOT EXISTS garbage(
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL,
+  weekdays TEXT NOT NULL, weeks TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS sent(day TEXT PRIMARY KEY);
+"""
+
+TABLES = {"shopping", "chores", "garbage"}
+
+
+def _ints(text):
+    return [int(x) for x in text.split(",") if x]
+
+
+def collects_on(weekdays, weeks, day):
+    """weekdays: 0=月..6=日。weeks: 第何週か(空なら毎週)。"""
+    if day.weekday() not in weekdays:
+        return False
+    return not weeks or (day.day - 1) // 7 + 1 in weeks
+
+
+class Store:
+    def __init__(self, path):
+        self.path = path
+        with self._db() as db:
+            db.executescript(SCHEMA)
+
+    @contextmanager
+    def _db(self):
+        db = sqlite3.connect(self.path)
+        db.row_factory = sqlite3.Row
+        try:
+            with db:
+                yield db
+        finally:
+            db.close()
+
+    def _run(self, sql, *args):
+        with self._db() as db:
+            return db.execute(sql, args).rowcount
+
+    def _all(self, sql, *args):
+        with self._db() as db:
+            return [dict(r) for r in db.execute(sql, args)]
+
+    def delete(self, table, item_id):
+        if table not in TABLES:
+            raise ValueError(table)
+        return self._run(f"DELETE FROM {table} WHERE id=?", item_id)
+
+    # 買い物
+    def shopping(self):
+        return self._all("SELECT * FROM shopping ORDER BY done, id")
+
+    def add_shopping(self, name):
+        self._run("INSERT INTO shopping(name) VALUES(?)", name)
+
+    def set_shopping_done(self, item_id, done):
+        return self._run("UPDATE shopping SET done=? WHERE id=?", int(done), item_id)
+
+    # 定期的な家事
+    def chores(self, today):
+        result = []
+        for c in self._all("SELECT * FROM chores"):
+            if c["last_done"]:
+                due = date.fromisoformat(c["last_done"]) + timedelta(c["interval_days"])
+            else:
+                due = today
+            c["days_left"] = (due - today).days
+            result.append(c)
+        return sorted(result, key=lambda c: c["days_left"])
+
+    def add_chore(self, name, interval_days, last_done=None):
+        self._run("INSERT INTO chores(name, interval_days, last_done) VALUES(?,?,?)",
+                  name, interval_days, last_done and last_done.isoformat())
+
+    def finish_chore(self, item_id, today):
+        return self._run("UPDATE chores SET last_done=? WHERE id=?",
+                         today.isoformat(), item_id)
+
+    # ゴミの日
+    def garbage(self):
+        rows = self._all("SELECT * FROM garbage ORDER BY id")
+        for r in rows:
+            r["weekdays"], r["weeks"] = _ints(r["weekdays"]), _ints(r["weeks"])
+        return rows
+
+    def add_garbage(self, name, weekdays, weeks):
+        join = lambda xs: ",".join(map(str, sorted(set(xs))))
+        self._run("INSERT INTO garbage(name, weekdays, weeks) VALUES(?,?,?)",
+                  name, join(weekdays), join(weeks))
+
+    def garbage_on(self, day):
+        return [g["name"] for g in self.garbage()
+                if collects_on(g["weekdays"], g["weeks"], day)]
+
+    # 通知
+    def message(self, today):
+        """今日知らせることを文章にする。何もなければ空文字。"""
+        lines = []
+        for label, day in (("今日", today), ("明日", today + timedelta(1))):
+            if names := self.garbage_on(day):
+                lines.append(f"🗑 {label}のゴミ: {'、'.join(names)}")
+        if due := [c["name"] for c in self.chores(today) if c["days_left"] <= 0]:
+            lines.append(f"🧹 そろそろやる家事: {'、'.join(due)}")
+        return "\n".join(lines)
+
+    def claim_notification(self, today):
+        """その日の通知権を取る。取れたら True(再起動しても二重に送らない)。"""
+        return self._run("INSERT OR IGNORE INTO sent(day) VALUES(?)",
+                         today.isoformat()) == 1
+
+    def release_notification(self, today):
+        self._run("DELETE FROM sent WHERE day=?", today.isoformat())
