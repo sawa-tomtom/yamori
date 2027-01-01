@@ -190,9 +190,12 @@ def create_app(db_path=None):
                 await asyncio.sleep(30)
 
         inbox_task = asyncio.create_task(watch_inbox())
+        # 起動時に、まとまったまま残っている記憶を整理する
+        organize_task = asyncio.create_task(memory.organize(store))
         yield
         task.cancel()
         inbox_task.cancel()
+        organize_task.cancel()
 
     app = FastAPI(title="yamori", lifespan=lifespan)
 
