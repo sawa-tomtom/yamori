@@ -132,6 +132,7 @@ for (const table of ["shopping", "chores", "garbage"])
     e.target.reset();
   };
 
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 load();
 document.addEventListener("visibilitychange", () => document.hidden || load());
 </script>
