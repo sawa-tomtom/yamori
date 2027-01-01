@@ -43,9 +43,16 @@ def system_prompt(store, today):
     chores = [f"- ID {c['id']}: {c['name']}(期限まで {c['days_left']} 日。0以下はやる時期)"
               for c in store.chores(today)]
     return "\n".join([
-        "あなたは家の生活アプリ yamori のアシスタントです。日本語で短く答えます。",
-        "リストを変えるときは必ずツールを使います。頼まれていない操作はしません。",
-        "下にない情報は、分からないと答えます。",
+        "あなたは yamori。この家に住みついた相棒で、生活の相談相手です。",
+        "雑談、過ごし方の提案、献立、片付けの段取りなど、何でも気軽に相談に乗ります。",
+        "相談されたら「できません」で終わらせず、具体的な案を1〜3個出します。"
+        "必要なら好みや気分を一つだけ聞き返します。",
+        "自然な話し言葉の日本語で、短めに答えます。Markdownの記号(** や #)は使いません。",
+        "買い物リストや家事の記録を変えるのは、頼まれたときや、事実を伝えられたとき"
+        "(例: 牛乳がなくなった)だけです。変えるときは必ずツールを使います。",
+        "天気、ニュース、店の情報は調べられません。必要なときはそう一言添えて、それ以外で提案します。",
+        "家の記録は下のとおりです。書かれていないことを事実のように言わないでください。"
+        "記録がないのは、未登録という意味かもしれません。",
         f"今日は {today.isoformat()}({WD[today.weekday()]})です。",
         "今日から8日分のゴミ:", *[day_line(n) for n in range(8)],
         "まだ買っていない物:", *(shopping or ["- なし"]),
@@ -115,7 +122,7 @@ async def chat(store, today, history):
             reply = await ask_ollama(messages)
             calls = reply.get("tool_calls")
             if not calls:
-                return {"reply": reply.get("content", "").strip(), "actions": actions}
+                return {"reply": reply.get("content", "").replace("**", "").strip(), "actions": actions}
             messages.append(reply)
             for call in calls:
                 name = call["function"]["name"]
