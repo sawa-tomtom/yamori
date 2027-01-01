@@ -1,6 +1,8 @@
 import asyncio
+import base64
 import logging
 import os
+import secrets
 from contextlib import asynccontextmanager
 from datetime import date, datetime
 from pathlib import Path
@@ -10,10 +12,11 @@ from zoneinfo import ZoneInfo
 import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi import Path as PathParam
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StringConstraints
 
+from . import scan
 from .chat import ChatError, chat
 from .push import Push, allowed_endpoint
 from .store import Store
@@ -65,6 +68,38 @@ class Chat(BaseModel):
 
 class Memory(BaseModel):
     text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+
+
+Corner = tuple[Annotated[float, Field(ge=0, le=1)], Annotated[float, Field(ge=0, le=1)]]
+
+
+class Photo(BaseModel):
+    image: str = Field(max_length=8_000_000)
+
+
+class Page(Photo):
+    corners: list[Corner] = Field(min_length=4, max_length=4)
+
+
+class NewMail(BaseModel):
+    pages: list[Page] = Field(min_length=1, max_length=2)
+
+
+class MailEdit(BaseModel):
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
+    category: str
+    due: date | None = None
+    done: bool = False
+
+
+def password_ok(header, password):
+    """Basic認証。ユーザー名は何でもよい。"""
+    try:
+        kind, encoded = header.split(" ", 1)
+        given = base64.b64decode(encoded).decode().split(":", 1)[1]
+    except (ValueError, IndexError):
+        return False
+    return kind.lower() == "basic" and secrets.compare_digest(given.encode(), password.encode())
 
 
 def today():
@@ -122,6 +157,13 @@ def create_app(db_path=None):
             return JSONResponse({"detail": "forbidden"}, status_code=403)
         return await call_next(request)
 
+    @app.middleware("http")
+    async def require_password(request: Request, call_next):
+        password = os.getenv("YAMORI_PASSWORD")
+        if password and not password_ok(request.headers.get("authorization", ""), password):
+            return Response(status_code=401, headers={"WWW-Authenticate": 'Basic realm="yamori"'})
+        return await call_next(request)
+
     def found(count):
         if not count:
             raise HTTPException(404, "見つかりません")
@@ -160,6 +202,63 @@ def create_app(db_path=None):
         answer = answer or "(返事がありません)"
         return {"conversation_id": store.add_exchange(body.conversation_id, body.content, answer),
                 "answer": answer}
+
+    def get_mail(mail_id):
+        mail = store.mail(mail_id)
+        found(mail)
+        return mail
+
+    def read_page(image):
+        try:
+            return scan.decode(image)
+        except ValueError as e:
+            raise HTTPException(422, str(e))
+
+    @app.post("/api/scan/detect")
+    def detect(photo: Photo):
+        return {"corners": scan.detect(read_page(photo.image))}
+
+    @app.post("/api/mail", status_code=201)
+    async def add_mail(body: NewMail):
+        try:
+            pages = await asyncio.to_thread(
+                lambda: [scan.flatten(read_page(p.image), p.corners) for p in body.pages])
+        except ValueError as e:
+            raise HTTPException(422, str(e))
+        info = await scan.analyze(pages, today())
+        day = today().isoformat()
+        path = scan.free_path(info["category"], info["title"], day)
+        await asyncio.to_thread(scan.save_pdf, pages, path)
+        return store.mail(store.add_mail(info["title"], info["category"], info["due"],
+                                         info["summary"], path, day))
+
+    @app.get("/api/mail")
+    def mails():
+        return {"categories": scan.CATEGORIES, "folder": str(scan.mail_dir()), "items": store.mails()}
+
+    @app.get("/api/mail/{mail_id}/file")
+    def mail_file(mail_id: int):
+        path = scan.mail_dir() / get_mail(mail_id)["path"]
+        found(path.is_file())
+        return FileResponse(path, media_type="application/pdf", filename=path.name,
+                            content_disposition_type="inline")
+
+    @app.put("/api/mail/{mail_id}", status_code=204)
+    def edit_mail(mail_id: int, body: MailEdit):
+        mail = get_mail(mail_id)
+        if body.category not in scan.CATEGORIES:
+            raise HTTPException(422, "分類が正しくありません")
+        path = mail["path"]
+        if (body.title, body.category) != (mail["title"], mail["category"]):
+            path = scan.free_path(body.category, body.title, mail["created"])
+            scan.move(mail["path"], path)
+        store.update_mail(mail_id, body.title, body.category,
+                          body.due and body.due.isoformat(), body.done, path)
+
+    @app.delete("/api/mail/{mail_id}", status_code=204)
+    def delete_mail(mail_id: int):
+        scan.trash(get_mail(mail_id)["path"])
+        store.delete_mail(mail_id)
 
     @app.get("/api/conversations")
     def conversations():

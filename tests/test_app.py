@@ -1,5 +1,8 @@
+import base64
 from datetime import date
 
+import cv2
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
@@ -140,3 +143,45 @@ def test_history_and_memory(client, monkeypatch):
     assert client.get("/api/conversations").json() == []
     assert client.delete("/api/memories/1", headers=H).status_code == 204
     assert client.get("/api/memories").json() == []
+
+
+def photo():
+    image = np.full((900, 700, 3), 40, np.uint8)
+    cv2.fillConvexPoly(image, np.array([[120, 100], [600, 140], [580, 800], [90, 760]]), (235, 235, 235))
+    return "data:image/jpeg;base64," + base64.b64encode(cv2.imencode(".jpg", image)[1]).decode()
+
+
+def test_scan_and_mail(client, monkeypatch, tmp_path):
+    monkeypatch.setenv("YAMORI_MAIL_DIR", str(tmp_path / "mail"))
+
+    async def fake(messages, tools=None, format=None):
+        return {"content": '{"title": "../電気代/1月", "category": "支払い", "due": "2000-01-02", "summary": "請求書"}'}
+    monkeypatch.setattr("yamori.scan.ask_ollama", fake)
+
+    corners = client.post("/api/scan/detect", json={"image": photo()}, headers=H).json()["corners"]
+    assert corners[0] == pytest.approx([120 / 700, 100 / 900], abs=0.02)
+    assert corners[2] == pytest.approx([580 / 700, 800 / 900], abs=0.02)
+
+    page = {"image": photo(), "corners": corners}
+    mail = client.post("/api/mail", json={"pages": [page, page]}, headers=H).json()
+    assert mail["category"] == "支払い"
+    assert mail["path"].startswith("支払い/") and mail["path"].endswith("_電気代_1月.pdf")
+    assert (tmp_path / "mail" / mail["path"]).read_bytes().startswith(b"%PDF")
+    assert client.get(f"/api/mail/{mail['id']}/file").status_code == 200
+    assert "期限が近い郵便物" in client.get("/api/state").json()["message"]
+
+    edit = {"title": "電気", "category": "お知らせ", "due": None, "done": True}
+    assert client.put(f"/api/mail/{mail['id']}", json=edit, headers=H).status_code == 204
+    assert list((tmp_path / "mail" / "お知らせ").glob("*_電気.pdf"))
+    assert client.put(f"/api/mail/{mail['id']}", json={**edit, "category": "../x"}, headers=H).status_code == 422
+    assert client.delete(f"/api/mail/{mail['id']}", headers=H).status_code == 204
+    assert list((tmp_path / "mail" / "_ごみ箱").glob("*.pdf"))
+    assert client.post("/api/scan/detect", json={"image": "AAAA"}, headers=H).status_code == 422
+
+
+def test_password(client, monkeypatch):
+    monkeypatch.setenv("YAMORI_PASSWORD", "ひみつ")
+    assert client.get("/api/state").status_code == 401
+    assert client.get("/").status_code == 401
+    good = base64.b64encode("a:ひみつ".encode()).decode()
+    assert client.get("/api/state", headers={"authorization": "Basic " + good}).status_code == 200

@@ -17,6 +17,9 @@ CREATE TABLE IF NOT EXISTS conversations(
 CREATE TABLE IF NOT EXISTS messages(
   id INTEGER PRIMARY KEY, conversation_id INTEGER NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS memories(id INTEGER PRIMARY KEY, text TEXT NOT NULL UNIQUE);
+CREATE TABLE IF NOT EXISTS mails(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, category TEXT NOT NULL, due TEXT,
+  summary TEXT NOT NULL, path TEXT NOT NULL, created TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS sent(day TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS subscriptions(
   endpoint TEXT PRIMARY KEY, p256dh TEXT NOT NULL, auth TEXT NOT NULL);
@@ -83,6 +86,26 @@ class Store:
         row = {"id": item_id, **values}
         self._run(f"INSERT OR REPLACE INTO {table}({', '.join(row)}) "
                   f"VALUES({', '.join('?' * len(row))})", *row.values())
+
+    # 郵便物
+    def mails(self):
+        return self._all("SELECT * FROM mails ORDER BY id DESC")
+
+    def mail(self, mail_id):
+        rows = self._all("SELECT * FROM mails WHERE id=?", mail_id)
+        return rows[0] if rows else None
+
+    def add_mail(self, title, category, due, summary, path, created):
+        with self._db() as db:
+            return db.execute("INSERT INTO mails(title, category, due, summary, path, created) "
+                              "VALUES(?,?,?,?,?,?)", (title, category, due, summary, path, created)).lastrowid
+
+    def update_mail(self, mail_id, title, category, due, done, path):
+        self._run("UPDATE mails SET title=?, category=?, due=?, done=?, path=? WHERE id=?",
+                  title, category, due, int(done), path, mail_id)
+
+    def delete_mail(self, mail_id):
+        self._run("DELETE FROM mails WHERE id=?", mail_id)
 
     # 会話
     def conversations(self):
@@ -172,6 +195,10 @@ class Store:
                 lines.append(f"🗑 {label}のゴミ: {'、'.join(names)}")
         if due := [c["name"] for c in self.chores(today) if c["days_left"] <= 0]:
             lines.append(f"🧹 そろそろやる家事: {'、'.join(due)}")
+        soon = (today + timedelta(3)).isoformat()
+        if mails := [f"{m['title']}({m['due']})" for m in self.mails()
+                     if m["due"] and not m["done"] and m["due"] <= soon]:
+            lines.append(f"📮 期限が近い郵便物: {'、'.join(mails)}")
         return "\n".join(lines)
 
     def claim_notification(self, today):
