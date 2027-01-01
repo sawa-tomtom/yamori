@@ -87,6 +87,10 @@ class NewMail(BaseModel):
     pages: list[Page] = Field(min_length=1, max_length=2)
 
 
+class Instructions(BaseModel):
+    text: str = Field(max_length=1000)
+
+
 class Upload(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     data: str = Field(max_length=28_000_000)  # 約20MB
@@ -395,6 +399,14 @@ def create_app(db_path=None):
     @app.post("/api/memories/organize", status_code=204)
     async def organize_memories():
         await memory.organize(store)
+
+    @app.get("/api/instructions")
+    def instructions():
+        return {"text": store.instructions()}
+
+    @app.put("/api/instructions", status_code=204)
+    def set_instructions(body: Instructions):
+        store.set_instructions(body.text.strip())
 
     @app.get("/api/memory-categories")
     def memory_categories():

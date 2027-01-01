@@ -70,6 +70,7 @@ main:has(.composer){padding-bottom:4rem}
 .lens[hidden]{display:none}.who{font-size:.8rem;color:var(--sub);margin:.8rem 0 -.2rem .3rem}
 .greet{display:block;width:100%;text-align:left;white-space:pre-wrap;background:var(--soft);border-radius:16px;padding:.9rem 1rem}
 .clip{flex:none;width:48px;height:48px;border-radius:50%;background:var(--soft);font-size:1.2rem}
+textarea.wide{flex:none;width:100%;max-height:none;border-radius:12px}
 #error{color:var(--warn);margin:.5rem 0 0;min-height:1.5em}
 #toast{position:fixed;left:1rem;right:1rem;bottom:calc(5.5rem + env(safe-area-inset-bottom));max-width:32rem;margin:auto;background:var(--text);color:var(--bg);
   border-radius:12px;padding:.4rem .4rem .4rem 1rem;display:flex;align-items:center;gap:.5rem}
@@ -86,7 +87,7 @@ let db = {next: 1, shopping: [], chores: [], garbage: []};
 try { db = JSON.parse(localStorage.getItem(KEY)) || db; } catch {}
 let server = false, queue = Promise.resolve();
 let messages = [], conversation = null, conversations = [], memories = [];
-let draft = "", waiting = false, greeting = null, profile = "", categories = [], notifyInfo = {topic: "", hours: []};
+let draft = "", waiting = false, greeting = null, profile = "", categories = [], instructions = "", notifyInfo = {topic: "", hours: []};
 let mail = {categories: [], folder: "", inbox: "", items: []}, shots = [], editing = null, busy = "", search = "";
 const HEADERS = {"x-yamori": "1", "content-type": "application/json"};
 const TABLES = ["shopping", "chores", "garbage"];
@@ -160,12 +161,14 @@ async function pull() {
     db = {next: 1, shopping: s.shopping.map(i => ({...i, done: !!i.done})),
       chores: s.chores.map(({days_left, ...c}) => c), garbage: s.garbage};
     server = true;
+    const typing = tab === "wish" && document.activeElement?.tagName === "TEXTAREA";
     const get = async (path) => (await fetch("api/" + path, {cache: "no-store"})).json();
     [conversations, memories, mail] = await Promise.all([get("conversations"), get("memories"), get("mail")]);
     [greeting, notifyInfo] = [s.greeting, await get("notify")];
     profile = (await get("profile")).text;
     categories = await get("memory-categories");
-    render();
+    instructions = (await get("instructions")).text;
+    if (!typing) render();
     return true;
   } catch { return false; }
 }
@@ -214,7 +217,8 @@ const views = {
         menuRow("家事", due.length ? due.length + "件やる時期" : "", () => go("chores")),
         menuRow("ゴミの日", "", () => go("garbage"))]),
       server && heading("yamoriが覚えていること"),
-      server && list([menuRow("覚えていること", memories.length + "件", () => go("memory"))]),
+      server && list([menuRow("覚えていること", memories.length + "件", () => go("memory")),
+        menuRow("yamoriへのお願い", instructions ? "設定あり" : "", () => go("wish"))]),
       server && heading("お知らせ"),
       server && list([menuRow("通知の設定", notifyInfo.hours.map(h => h + "時").join("・"), () => go("notify"))]),
       server && window.isSecureContext && "PushManager" in window && addButton("この端末で通知を受け取る", subscribe),
@@ -270,6 +274,13 @@ const views = {
         notice(res.ok ? "送りました" : "送れませんでした");
       }),
       el("p", {className: "note", textContent: "通知には中身を書きません。この名前は人に教えないでください。"})];
+  },
+  wish() {
+    const box = el("textarea", {value: instructions, rows: 6, maxLength: 1000, className: "wide", ariaLabel: "yamoriへのお願い",
+      placeholder: "例:\nタメ口で話して\n返事は3行まで\n朝は予定を先に教えて"});
+    return [back(), el("h1", {textContent: "yamoriへのお願い"}),
+      el("p", {className: "note", textContent: "話し方や性格、守ってほしいことを書いてください。次の返事から反映されます。"}), box,
+      addButton("保存", async () => { await request("PUT", "instructions", {text: box.value}); notice("保存しました"); })];
   },
   memory() {
     const input = el("input", {type: "text", placeholder: "例: 辛いものが苦手", maxLength: 1000, ariaLabel: "覚えてほしいこと"});
@@ -693,7 +704,7 @@ const TABS = [["home", "ホーム", "M3 11l9-7 9 7M5 10v10h14V10"],
   ["chat", "チャット", "M4 5h16v11H9l-5 4z"],
   ["scan", "書類", "M4 8h3l2-3h6l2 3h3v11H4zM12 16a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"],
   ["robot", "ロボット", "M6 8h12v11H6zM12 8V4M9 13h.01M15 13h.01M3 12v4M21 12v4"]];
-const PARENT = {shopping: "home", chores: "home", garbage: "home", memory: "home", notify: "home", history: "chat"};
+const PARENT = {shopping: "home", chores: "home", garbage: "home", memory: "home", notify: "home", wish: "home", history: "chat"};
 function go(id) { tab = id; $("toast").hidden = true; render(); scrollTo(0, 0); }
 const back = (to = "home") => el("button", {className: "back", textContent: "‹ " + (to === "chat" ? "チャット" : "ホーム"), onclick: () => go(to)});
 const menuRow = (title, note, fn) => el("div", {className: "row"}, el("button", {className: "body menu", onclick: fn},

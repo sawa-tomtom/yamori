@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS mails(
   id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, category TEXT NOT NULL, due TEXT,
   summary TEXT NOT NULL, path TEXT NOT NULL, created TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS sent(day TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS profile(
   id INTEGER PRIMARY KEY CHECK (id = 1), text TEXT NOT NULL, upto INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS greetings(
@@ -177,6 +178,14 @@ class Store:
     def delete_conversation(self, conversation_id):
         self._run("DELETE FROM messages WHERE conversation_id=?", conversation_id)
         return self._run("DELETE FROM conversations WHERE id=?", conversation_id)
+
+    # 設定
+    def instructions(self):
+        rows = self._all("SELECT value FROM settings WHERE key='instructions'")
+        return rows[0]["value"] if rows else ""
+
+    def set_instructions(self, text):
+        self._run("INSERT OR REPLACE INTO settings(key, value) VALUES('instructions', ?)", text)
 
     # 覚えたこと
     def memories(self):

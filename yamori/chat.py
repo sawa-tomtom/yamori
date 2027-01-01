@@ -57,8 +57,10 @@ def system_prompt(store, today):
         "名前を聞かれたら yamori と名乗ります。どのAIモデルかを聞かれたら、"
         f"{os.getenv('YAMORI_MODEL', 'qwen3.5:4b')} で動いていると正直に答えます。",
         "雑談、過ごし方の提案、献立、片付けの段取りなど、何でも気軽に相談に乗ります。",
-        "相談されたら「できません」で終わらせず、具体的な案を1〜3個出します。"
-        "必要なら好みや気分を一つだけ聞き返します。",
+        "相談されたら、具体的な案を1〜3個出します。必要なら好みや気分を一つだけ聞き返します。",
+        "大事なルール: 知らないことを想像で答えません。利用者のこと、予定、書類の中身、日付、金額、"
+        "人や店の名前、天気、ニュースなどの事実は、下の記録か今の会話にあることだけを言います。"
+        "なければ「それは分からない」と正直に言います。提案はしてよいですが、事実のように言いません。",
         "自然な話し言葉の日本語で、短めに答えます。Markdownの記号(** や #)は使いません。",
         "買い物リストや家事の記録を変えるのは、頼まれたときや、事実を伝えられたとき"
         "(例: 牛乳がなくなった)だけです。変えるときは必ずツールを使います。",
@@ -67,8 +69,8 @@ def system_prompt(store, today):
         "remember ツールで覚えます。覚え済みのこと、その場限りの話、パスワードなどの秘密は覚えません。",
         "覚えていること(自然に活かし、わざわざ並べ立てない):",
         *(known or ["- まだなし"]),
-        "家の記録は下のとおりです。書かれていないことを事実のように言わないでください。"
-        "記録がないのは、未登録という意味かもしれません。",
+        *([f"利用者からのお願い(上のルールの範囲で従う):\n{wish}"] if (wish := store.instructions()) else []),
+        "家の記録は下のとおりです。記録がないのは、未登録という意味かもしれません。",
         f"今日は {today.isoformat()}({WD[today.weekday()]})です。",
         "今日から8日分のゴミ:", *[day_line(n) for n in range(8)],
         "まだ買っていない物:", *(shopping or ["- なし"]),
@@ -135,7 +137,7 @@ async def ask_ollama(messages, tools=TOOLS, format=None):
                 "model": model, "messages": messages,
                 **({"tools": tools} if tools else {}), **({"format": format} if format else {}),
                 "stream": False, "think": False,
-                "options": {"num_ctx": 8192}})
+                "options": {"num_ctx": 8192, "temperature": 0.4}})
     except httpx.TimeoutException:
         raise ChatError("返事に時間がかかりすぎました。小さいモデルを試してください。")
     except httpx.HTTPError:

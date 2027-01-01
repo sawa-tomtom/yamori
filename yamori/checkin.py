@@ -54,7 +54,7 @@ async def _say(store, today, request):
 async def opener(store, today):
     """「なんか話しかけて」の返事。"""
     angle = secrets.choice(["覚えていることから話を広げる", "今日の過ごし方を提案する",
-                            "軽い質問をして、利用者のことを知る", "ちょっとした豆知識を話す",
+                            "軽い質問をして、利用者のことを知る", "最近の調子を聞く",
                             "季節の話をする", "小さな挑戦を一つすすめる"])
     text = await _say(store, today, f"あなたの方から話しかけてください。今回は「{angle}」。2〜3文で、最後は返事しやすく。")
     if not text:

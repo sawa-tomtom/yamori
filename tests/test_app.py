@@ -352,3 +352,10 @@ def test_split(monkeypatch, tmp_path):
     assert [(m["text"], m["category"]) for m in s.memories()] == [("大学生", "仕事・学校"), ("辛いものが苦手", "好き・苦手")]
     asyncio.run(real_split(s))  # 分けたものは分け直さない
     assert len(s.memories()) == 2
+
+
+def test_instructions(client, tmp_path):
+    assert client.put("/api/instructions", json={"text": "タメ口で"}, headers=H).status_code == 204
+    assert client.get("/api/instructions").json() == {"text": "タメ口で"}
+    prompt = system_prompt(Store(tmp_path / "t.db"), date(2027, 1, 1))
+    assert "タメ口で" in prompt and "想像で答えません" in prompt
