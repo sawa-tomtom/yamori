@@ -8,7 +8,9 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from yamori import scan
+from yamori import memory, scan
+from yamori.chat import system_prompt
+from yamori.memory import learn as real_learn
 from yamori.app import check_in, create_app
 from yamori.store import Store, collects_on
 
@@ -20,6 +22,10 @@ def isolated(monkeypatch, tmp_path):
     async def no_title(messages):
         return ""
     monkeypatch.setattr("yamori.app.make_title", no_title)
+
+    async def no_learn(store, content):
+        return None
+    monkeypatch.setattr("yamori.memory.learn", no_learn)
 
     async def no_send(topic):
         return True
@@ -290,3 +296,28 @@ def test_chat_attachment(client, monkeypatch):
     assert "健診のお知らせ" in res["answer"] and "2027-02-01" in res["answer"]
     assert [m["role"] for m in client.get(f"/api/conversations/{res['conversation_id']}").json()] == ["user", "assistant"]
     assert len(client.get("/api/mail").json()["items"]) == 1
+
+
+def test_learn_and_summarize(monkeypatch, tmp_path):
+    replies = []
+
+    async def fake(messages, tools=None, format=None):
+        return {"content": replies.pop(0)}
+    monkeypatch.setattr("yamori.memory.ask_ollama", fake)
+    s = Store(tmp_path / "t.db")
+
+    replies.append('{"facts": ["大学生", "パスワードは1234"]}')
+    asyncio.run(real_learn(s, "私は大学生でパスワードは1234です"))
+    assert [m["text"] for m in s.memories()] == ["大学生"]
+
+    for n in range(70):
+        s.add_memory(f"記録{n}")
+    replies.append('{"profile": "大学生。色々な記録がある。"}')
+    asyncio.run(memory.summarize(s))
+    text, upto = s.profile()
+    assert text.startswith("大学生") and upto == 40
+    assert len(s.memories()) == 71  # 元の記録は残る
+    prompt = system_prompt(s, date(2027, 1, 1))
+    assert "まとめ: 大学生" in prompt and "記録69" in prompt and "記録5\n" not in prompt
+    s.delete_memory(1)
+    assert s.profile() == ("", 0)

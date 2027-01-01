@@ -16,11 +16,13 @@ CREATE TABLE IF NOT EXISTS conversations(
   id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS messages(
   id INTEGER PRIMARY KEY, conversation_id INTEGER NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS memories(id INTEGER PRIMARY KEY, text TEXT NOT NULL UNIQUE);
+CREATE TABLE IF NOT EXISTS memories(id INTEGER PRIMARY KEY AUTOINCREMENT, text TEXT NOT NULL UNIQUE);
 CREATE TABLE IF NOT EXISTS mails(
   id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, category TEXT NOT NULL, due TEXT,
   summary TEXT NOT NULL, path TEXT NOT NULL, created TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS sent(day TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS profile(
+  id INTEGER PRIMARY KEY CHECK (id = 1), text TEXT NOT NULL, upto INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS greetings(
   id INTEGER PRIMARY KEY, day TEXT NOT NULL, conversation_id INTEGER NOT NULL, text TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS subscriptions(
@@ -46,6 +48,15 @@ class Store:
         self.path = path
         with self._db() as db:
             db.executescript(SCHEMA)
+            sql = db.execute("SELECT sql FROM sqlite_master WHERE name='memories'").fetchone()[0]
+            if "AUTOINCREMENT" not in sql:
+                db.executescript("""
+                    BEGIN;
+                    ALTER TABLE memories RENAME TO memories_old;
+                    CREATE TABLE memories(id INTEGER PRIMARY KEY AUTOINCREMENT, text TEXT NOT NULL UNIQUE);
+                    INSERT INTO memories SELECT * FROM memories_old;
+                    DROP TABLE memories_old;
+                    COMMIT;""")
             if "body" not in [r["name"] for r in db.execute("PRAGMA table_info(mails)")]:
                 db.execute("ALTER TABLE mails ADD COLUMN body TEXT NOT NULL DEFAULT ''")
 
@@ -170,7 +181,18 @@ class Store:
         return self._run("INSERT OR IGNORE INTO memories(text) VALUES(?)", text)
 
     def delete_memory(self, memory_id):
+        # 要約に入っていた記憶を消したら、要約は作り直す
+        if memory_id <= self.profile()[1]:
+            self._run("DELETE FROM profile")
         return self._run("DELETE FROM memories WHERE id=?", memory_id)
+
+    def profile(self):
+        """(まとめの文章, まとめに入っている最後の記憶の番号)"""
+        rows = self._all("SELECT text, upto FROM profile")
+        return (rows[0]["text"], rows[0]["upto"]) if rows else ("", 0)
+
+    def set_profile(self, text, upto):
+        self._run("INSERT OR REPLACE INTO profile(id, text, upto) VALUES(1, ?, ?)", text, upto)
 
     # 買い物
     def shopping(self):

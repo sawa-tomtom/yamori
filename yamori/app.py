@@ -18,7 +18,7 @@ from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, PlainTe
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StringConstraints
 
-from . import checkin, scan
+from . import checkin, memory, scan
 from .chat import ChatError, chat, make_title
 from .push import Push, allowed_endpoint
 from .store import Store
@@ -271,7 +271,12 @@ def create_app(db_path=None):
         # 題名は最初と、話が進んだ時に付け直す(返事を待たせないように後で)
         if len(store.messages(conversation_id)) // 2 in (1, 3) or len(store.messages(conversation_id)) % 12 == 0:
             background.add_task(retitle, conversation_id)
+        background.add_task(remember_from, body.content)
         return {"conversation_id": conversation_id, "answer": answer}
+
+    async def remember_from(content):
+        await memory.learn(store, content)
+        await memory.summarize(store)
 
     async def retitle(conversation_id):
         if title := await make_title(store.messages(conversation_id)):
@@ -382,6 +387,10 @@ def create_app(db_path=None):
     @app.get("/api/memories")
     def memories():
         return store.memories()
+
+    @app.get("/api/profile")
+    def profile():
+        return {"text": store.profile()[0]}
 
     @app.post("/api/memories", status_code=201)
     def add_memory(m: Memory):

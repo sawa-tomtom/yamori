@@ -49,6 +49,9 @@ def system_prompt(store, today):
     mails = [f"- {m['category']}: {m['title']}(撮影 {m['created']}"
              + (f"、期限 {m['due']}" if m["due"] else "") + f") {m['summary']}"
              for m in store.mails()[:20]]
+    profile, upto = store.profile()
+    recent = [m for m in store.memories() if m["id"] > upto][-80:]
+    known = ([f"まとめ: {profile}"] if profile else []) + [f"- {m['text']}" for m in recent]
     return "\n".join([
         "あなたの名前は yamori(ヤモリ)。この家に住みついた相棒で、生活の相談相手です。",
         "名前を聞かれたら yamori と名乗ります。どのAIモデルかを聞かれたら、"
@@ -63,7 +66,7 @@ def system_prompt(store, today):
         "利用者が自分のこと(好み、仕事や学校、生活リズム、家族、持ち物、目標など)を話したら、"
         "remember ツールで覚えます。覚え済みのこと、その場限りの話、パスワードなどの秘密は覚えません。",
         "覚えていること(自然に活かし、わざわざ並べ立てない):",
-        *([f"- {m['text']}" for m in store.memories()[-50:]] or ["- まだなし"]),
+        *(known or ["- まだなし"]),
         "家の記録は下のとおりです。書かれていないことを事実のように言わないでください。"
         "記録がないのは、未登録という意味かもしれません。",
         f"今日は {today.isoformat()}({WD[today.weekday()]})です。",
