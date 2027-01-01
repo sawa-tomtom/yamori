@@ -1,6 +1,10 @@
 #!/bin/bash
 # ダブルクリックで、最新版を取得して yamori を起動する(Mac用)
 cd "$(dirname "$0")" || exit 1
+if pgrep -f -- '-m yamori$' >/dev/null; then
+  echo "yamori はもう動いています。止めるときは stop.command をダブルクリックしてください"
+  exit 0
+fi
 git pull --ff-only || echo "更新できなかったので、今の版で起動します"
 [ -d .venv ] || python3 -m venv .venv || exit 1
 . .venv/bin/activate
