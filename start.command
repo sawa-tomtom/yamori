@@ -7,4 +7,6 @@ git pull --ff-only || echo "更新できなかったので、今の版で起動�
 pip install -q --disable-pip-version-check -r requirements.txt || echo "部品の追加に失敗しました"
 # パスワードなどの設定は .env に書く(Gitには入らない)
 if [ -f .env ]; then set -a; . ./.env; set +a; fi
+# スマホから開けるようにする(QRコードで開いた端末だけ使える)
+export YAMORI_HOST="${YAMORI_HOST:-0.0.0.0}"
 exec caffeinate -i python -m yamori

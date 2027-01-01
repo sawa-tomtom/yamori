@@ -8,3 +8,4 @@ pillow>=10
 ocrmac>=1.0; sys_platform == "darwin"
 pypdf>=5
 pyobjc-framework-Vision; sys_platform == "darwin"
+qrcode>=7

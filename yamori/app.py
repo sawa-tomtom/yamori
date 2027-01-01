@@ -13,7 +13,8 @@ from zoneinfo import ZoneInfo
 import httpx
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 from fastapi import Path as PathParam
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import (FileResponse, JSONResponse, PlainTextResponse,
+                               RedirectResponse, Response)
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StringConstraints
 
@@ -179,6 +180,21 @@ def create_app(db_path=None):
         if password and not password_ok(request.headers.get("authorization", ""), password):
             return Response(status_code=401, headers={"WWW-Authenticate": 'Basic realm="yamori"'})
         return await call_next(request)
+
+    @app.middleware("http")
+    async def require_key(request: Request, call_next):
+        """他の端末は、QRコードで一度開いた端末だけ通す。この PC 自身は不要。"""
+        key = os.getenv("YAMORI_KEY")
+        if not key or (request.client and request.client.host in ("127.0.0.1", "::1")):
+            return await call_next(request)
+        same = lambda value: secrets.compare_digest(value.encode(), key.encode())
+        if same(request.query_params.get("key", "")):
+            response = RedirectResponse(request.url.path, status_code=303)
+            response.set_cookie("yamori_key", key, max_age=400 * 86400, httponly=True, samesite="lax")
+            return response
+        if same(request.cookies.get("yamori_key", "")):
+            return await call_next(request)
+        return PlainTextResponse("Macの画面に出ているQRコードから開いてください", status_code=401)
 
     def found(count):
         if not count:

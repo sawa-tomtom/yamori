@@ -246,3 +246,13 @@ def test_apple_corners_are_flipped():
     assert scan.apple_corners([Found()])[0] == pytest.approx([0.1, 0.1])
     assert scan.apple_corners([Found()])[2] == pytest.approx([0.8, 0.8])
     assert scan.apple_corners([]) is None
+
+
+def test_qr_key(client, monkeypatch):
+    monkeypatch.setenv("YAMORI_KEY", "abc123")
+    assert client.get("/api/state").status_code == 401
+    assert client.get("/?key=wrong").status_code == 401
+    res = client.get("/?key=abc123", follow_redirects=False)
+    assert res.status_code == 303 and res.headers["location"] == "/"
+    assert "HttpOnly" in res.headers["set-cookie"]
+    assert client.get("/api/state").status_code == 200  # Cookie で通る
