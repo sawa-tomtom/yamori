@@ -1,139 +1,242 @@
 <!DOCTYPE html>
 <html lang="ja">
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>yamori</title>
-<link rel="manifest" href="manifest.webmanifest" crossorigin="use-credentials">
-<link rel="apple-touch-icon" href="icon-180.png">
-<link rel="icon" href="icon-192.png">
-<meta name="theme-color" content="#3f7d58">
-<meta name="claude:search" content="yamoriのスマホ版。買い物リスト、定期的な家事、ゴミの日を登録できる生活アプリ。データは見ている端末のブラウザに保存される。">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="gecko-180.png">
+<link rel="icon" href="gecko-192.png">
+<meta name="theme-color" content="#f5f6f3" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121513" media="(prefers-color-scheme: dark)">
 <style>
-:root{color-scheme:light dark;--card:#fff;--bg:#f2f4ef;--accent:#3f7d58;--line:#8884}
-@media (prefers-color-scheme:dark){:root{--card:#1d211e;--bg:#121413}}
-body{margin:0 auto;max-width:34rem;padding:1rem;background:var(--bg);font:16px/1.5 system-ui,sans-serif}
-h1{margin:.2rem 0;color:var(--accent)}h2{margin:0 0 .5rem;font-size:1.05rem}
-section{background:var(--card);border-radius:12px;padding:1rem;margin:.8rem 0}
-ul{list-style:none;margin:0 0 .6rem;padding:0}
-li{display:flex;gap:.6rem;align-items:center;padding:.4rem 0;border-bottom:1px solid var(--line)}
-li span{flex:1}li.done span{text-decoration:line-through;opacity:.5}
-li.due small{color:#d9480f;font-weight:bold}
-input,button{font:inherit;padding:.45rem .6rem;border-radius:8px;border:1px solid var(--line)}
-button{cursor:pointer}form button{background:var(--accent);color:#fff;border:0}
-form{display:flex;flex-wrap:wrap;gap:.5rem}input[type=text]{flex:1;min-width:8rem}
-input[type=number]{width:5rem}
-fieldset{border:0;padding:0;margin:0;display:flex;flex-wrap:wrap;gap:.5rem;width:100%}
-#message{white-space:pre-line}
-#log p{margin:.4rem 0;padding:.5rem .7rem;border-radius:10px;white-space:pre-wrap;border:1px solid var(--line)}
-#log p.user{margin-left:2rem;background:#3f7d5826}
+:root{color-scheme:light dark;--bg:#f5f6f3;--card:#fff;--text:#1c221f;--sub:#6b736e;--line:#e4e7e2;
+  --accent:#1f6f54;--on:#fff;--soft:#e4efe9;--warn:#b4530a}
+@media (prefers-color-scheme:dark){:root{--bg:#121513;--card:#1c201e;--text:#e9ede9;--sub:#9aa39d;--line:#2d332f;
+  --accent:#5cbd97;--on:#0d1f18;--soft:#1f332b;--warn:#f0a35e}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,sans-serif;
+  padding:env(safe-area-inset-top) 0 calc(6rem + env(safe-area-inset-bottom))}
+main{max-width:34rem;margin:0 auto;padding:0 1rem}
+h1{font-size:1.6rem;margin:1.2rem 0 .8rem}h2{font-size:.85rem;color:var(--sub);margin:1.4rem .3rem .4rem}
+.list{background:var(--card);border-radius:16px;overflow:hidden}
+.row{display:flex;align-items:center;min-height:60px;border-bottom:1px solid var(--line)}
+.row:last-child{border-bottom:0}
+.body{flex:1;min-width:0;padding:.6rem 1rem;text-align:left;overflow-wrap:anywhere}
+.body small{display:block;color:var(--sub)}.warn small,small.warn{color:var(--warn);font-weight:600}
+.empty{padding:1.2rem 1rem;color:var(--sub)}
+button,input{font:inherit;color:inherit}
+button{background:none;border:0;cursor:pointer;-webkit-tap-highlight-color:transparent}
+button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.pill{flex:none;margin-right:.8rem;min-height:40px;padding:0 1rem;border-radius:99px;background:var(--soft);color:var(--accent);font-weight:600}
+.primary{background:var(--accent);color:var(--on);font-weight:600;border-radius:12px;min-height:48px;padding:0 1.2rem}
+.wide{display:block;width:100%;margin-top:.8rem}
+.check{display:flex;align-items:center;gap:.9rem;padding:.6rem 1rem;min-height:60px}
+.check i{flex:none;width:26px;height:26px;border-radius:50%;border:2px solid var(--sub);display:grid;place-items:center;font-style:normal}
+.done .check{color:var(--sub);text-decoration:line-through}
+.done .check i{background:var(--accent);border-color:var(--accent);color:var(--on)}.done .check i::after{content:"✓"}
+.x{flex:none;width:48px;height:48px;color:var(--sub);font-size:1.4rem}
+.add{display:flex;gap:.5rem;margin-bottom:.8rem}
+input[type=text],input[type=number]{background:var(--card);border:1px solid var(--line);border-radius:12px;min-height:48px;padding:0 .9rem;width:100%}
+nav{position:fixed;inset:auto 0 0;background:var(--card);border-top:1px solid var(--line);display:flex;padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;padding:.5rem 0 .6rem;font-size:.75rem;color:var(--sub);display:grid;justify-items:center;gap:2px}
+nav svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;padding:1px}
+nav button[aria-current=page]{color:var(--accent);font-weight:700}
+dialog{border:0;border-radius:20px 20px 0 0;background:var(--bg);color:var(--text);width:100%;max-width:34rem;margin:auto auto 0;
+  padding:1.2rem 1rem calc(1.2rem + env(safe-area-inset-bottom))}
+dialog::backdrop{background:#0007}
+dialog h3{margin:0 0 .8rem}label.field{display:block;font-size:.85rem;color:var(--sub);margin:.8rem 0}
+.chips{display:flex;flex-wrap:wrap;gap:.4rem;margin:.4rem 0}
+.chips label{position:relative}.chips input{position:absolute;opacity:0}
+.chips span,.chips button{display:grid;place-items:center;min-width:42px;min-height:42px;padding:0 .7rem;border-radius:99px;background:var(--card);border:1px solid var(--line);color:var(--text)}
+.chips input:checked+span{background:var(--accent);border-color:var(--accent);color:var(--on)}
+.chips input:focus-visible+span{outline:2px solid var(--accent);outline-offset:2px}
+.actions{display:flex;gap:.5rem;margin-top:1.2rem;align-items:center}.actions .primary{margin-left:auto}
+.danger{color:var(--warn);min-height:48px;padding:0 .5rem}
+#error{color:var(--warn);margin:.5rem 0 0;min-height:1.5em}
+#toast{position:fixed;left:1rem;right:1rem;bottom:calc(5.5rem + env(safe-area-inset-bottom));max-width:32rem;margin:auto;background:var(--text);color:var(--bg);
+  border-radius:12px;padding:.4rem .4rem .4rem 1rem;display:flex;align-items:center;gap:.5rem}
+#toast[hidden]{display:none}#toast span{flex:1}#toast button{min-height:40px;padding:0 .9rem;font-weight:700;color:inherit}
 </style>
-<h1>🦎 yamori</h1>
-<section><h2>今日 <small id="today"></small></h2><div id="message"></div></section>
-
-<section><small>スマホ版です。データはこの端末の中だけに保存されます。通知とチャット(ローカルLLM)は、Macで動かす版で使えます。</small></section>
-
-<section><h2>🛒 買い物リスト</h2><ul id="shopping"></ul>
-<form id="f-shopping"><input type="text" name="name" placeholder="牛乳" required maxlength="100"><button>追加</button></form></section>
-
-<section><h2>🧹 定期的な家事</h2><ul id="chores"></ul>
-<form id="f-chores"><input type="text" name="name" placeholder="エアコンのフィルター掃除" required maxlength="100">
-<label><input type="number" name="interval_days" min="1" max="3650" value="14" required> 日ごと</label><button>追加</button></form></section>
-
-<section><h2>🗑 ゴミの日</h2><ul id="garbage"></ul>
-<form id="f-garbage"><input type="text" name="name" placeholder="燃えるゴミ" required maxlength="100">
-<fieldset id="weekdays"><legend>曜日</legend></fieldset>
-<fieldset id="weeks"><legend>第何週(毎週なら選ばない)</legend></fieldset><button>追加</button></form></section>
-
+<main id="main"></main>
+<div id="toast" role="status" hidden><span></span><button>元に戻す</button></div>
+<nav id="nav"></nav>
+<dialog id="sheet"><form id="form"></form></dialog>
 <script>
+const KEY = "yamori-demo"; // 以前の版のデータを引き継ぐ
 const WD = "月火水木金土日";
-const $ = (id) => document.getElementById(id);
-const el = (tag, props = {}) => Object.assign(document.createElement(tag), props);
-
-for (const [box, values, label] of [["weekdays", [0,1,2,3,4,5,6], v => WD[v]], ["weeks", [1,2,3,4,5], v => "第" + v]])
-  for (const v of values) {
-    const l = el("label");
-    l.append(el("input", {type: "checkbox", name: box, value: v}), label(v));
-    $(box).append(l);
-  }
-
-// スマホ版(GitHub Pages): サーバーの代わりに端末内に保存する
 let db = {next: 1, shopping: [], chores: [], garbage: []};
-try { db = JSON.parse(localStorage.getItem("yamori-demo")) || db; } catch {}
+try { db = JSON.parse(localStorage.getItem(KEY)) || db; } catch {}
+let tab = "today", toastTimer;
+
+const $ = (id) => document.getElementById(id);
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children.filter(Boolean));
+  return node;
+}
 const ymd = (d) => [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, "0")).join("-");
 const dayNo = (s) => Date.parse(s + "T00:00:00Z") / 86400000;
+const addDays = (n) => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n); };
+const weekday = (d) => (d.getDay() + 6) % 7;
+const garbageOn = (d) => db.garbage.filter(g => g.weekdays.includes(weekday(d))
+  && (!g.weeks.length || g.weeks.includes(Math.floor((d.getDate() - 1) / 7) + 1))).map(g => g.name);
+const daysLeft = (c) => c.last_done ? dayNo(c.last_done) + c.interval_days - dayNo(ymd(new Date())) : 0;
+const dueText = (n) => n > 0 ? "あと" + n + "日" : n === 0 ? "今日やる" : -n + "日過ぎています";
 
-async function api(method, path, body) {
-  const [table, id] = path.split("/");
-  const item = db[table].find(i => i.id === Number(id));
-  if (method === "DELETE") db[table] = db[table].filter(i => i !== item);
-  else if (method === "PATCH") item.done = body.done;
-  else if (id) item.last_done = ymd(new Date());
-  else db[table].push({...body, id: db.next++});
-  try { localStorage.setItem("yamori-demo", JSON.stringify(db)); } catch {}
-  await load();
+// 変更して保存。message があれば「元に戻す」を出す
+function change(fn, message) {
+  const before = JSON.stringify(db);
+  fn();
+  save();
+  render();
+  clearTimeout(toastTimer);
+  $("toast").hidden = !message;
+  if (!message) return;
+  $("toast").firstElementChild.textContent = message;
+  $("toast").lastElementChild.onclick = () => { db = JSON.parse(before); save(); render(); $("toast").hidden = true; };
+  toastTimer = setTimeout(() => $("toast").hidden = true, 5000);
+}
+function save() { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch {} }
+const without = (list, item) => db[list] = db[list].filter(i => i.id !== item.id);
+
+const list = (rows, empty) => el("div", {className: "list"}, ...(rows.length ? rows : [el("div", {className: "empty", textContent: empty})]));
+const text = (title, note, cls) => el("div", {className: "body " + (cls || "")}, title, note && el("small", {textContent: note}));
+const heading = (t) => el("h2", {textContent: t});
+const addButton = (label, fn) => el("button", {type: "button", className: "primary wide", textContent: label, onclick: fn});
+
+function choreRow(c, editable) {
+  const n = daysLeft(c);
+  const body = text(c.name, dueText(n) + (editable ? "・" + c.interval_days + "日ごと" : ""), n <= 0 ? "warn" : "");
+  const main = editable ? el("button", {className: "body", style: "padding:0", onclick: () => choreSheet(c)}, body) : body;
+  return el("div", {className: "row"}, main,
+    el("button", {className: "pill", textContent: "やった", onclick: () =>
+      change(() => db.chores.find(i => i.id === c.id).last_done = ymd(new Date()), "「" + c.name + "」を完了しました")}));
 }
 
-function row(text, note, buttons, cls) {
-  const li = el("li", {className: cls || ""});
-  li.append(el("span", {textContent: text}), el("small", {textContent: note}));
-  for (const [label, fn] of buttons) li.append(el("button", {textContent: label, onclick: fn}));
-  return li;
-}
-const remove = (table, item) => ["×", (e) => {
-  const b = e.target;
-  if (b.textContent === "削除?") return api("DELETE", table + "/" + item.id);
-  b.textContent = "削除?";
-  setTimeout(() => b.textContent = "×", 3000);
-}];
-
-function state() {
-  const now = new Date(), today = ymd(now), lines = [];
-  for (const [label, offset] of [["今日", 0], ["明日", 1]]) {
-    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset);
-    const names = db.garbage.filter(g => g.weekdays.includes((d.getDay() + 6) % 7)
-      && (!g.weeks.length || g.weeks.includes(Math.floor((d.getDate() - 1) / 7) + 1))).map(g => g.name);
-    if (names.length) lines.push("🗑 " + label + "のゴミ: " + names.join("、"));
-  }
-  const chores = db.chores.map(c => ({...c, days_left: c.last_done ? dayNo(c.last_done) + c.interval_days - dayNo(today) : 0}))
-    .sort((a, b) => a.days_left - b.days_left);
-  const due = chores.filter(c => c.days_left <= 0).map(c => c.name);
-  if (due.length) lines.push("🧹 そろそろやる家事: " + due.join("、"));
-  return {today, message: lines.join("\n"), chores, garbage: db.garbage,
-    shopping: [...db.shopping].sort((a, b) => !!a.done - !!b.done || a.id - b.id)};
+function shoppingRows(items) {
+  return items.map(i => el("div", {className: "row" + (i.done ? " done" : "")},
+    el("button", {className: "body check", ariaPressed: String(!!i.done), onclick: () =>
+      change(() => { const t = db.shopping.find(x => x.id === i.id); t.done = !t.done; })}, el("i"), i.name),
+    el("button", {className: "x", textContent: "×", ariaLabel: i.name + "を削除", onclick: () =>
+      change(() => without("shopping", i), "「" + i.name + "」を削除しました")})));
 }
 
-async function load() {
-  const s = state();
-  $("today").textContent = s.today;
-  $("message").textContent = s.message || "お知らせはありません";
-  $("shopping").replaceChildren(...s.shopping.map(i => row(i.name, "",
-    [[i.done ? "戻す" : "買った", () => api("PATCH", "shopping/" + i.id, {done: !i.done})], remove("shopping", i)],
-    i.done ? "done" : "")));
-  $("chores").replaceChildren(...s.chores.map(c => row(c.name,
-    c.days_left > 0 ? "あと" + c.days_left + "日" : c.days_left === 0 ? "今日" : -c.days_left + "日超過",
-    [["やった", () => api("POST", "chores/" + c.id + "/done")], remove("chores", c)],
-    c.days_left <= 0 ? "due" : "")));
-  $("garbage").replaceChildren(...s.garbage.map(g => row(g.name,
-    (g.weeks.length ? "第" + g.weeks.join("・") : "毎週") + " " + g.weekdays.map(d => WD[d]).join("・"),
-    [remove("garbage", g)])));
-}
+const views = {
+  today() {
+    const now = new Date();
+    const garbage = [["今日", 0], ["明日", 1]].map(([label, n]) => {
+      const names = garbageOn(addDays(n));
+      return el("div", {className: "row"}, text(names.join("、") || "収集なし", label + "のゴミ"));
+    });
+    const due = db.chores.filter(c => daysLeft(c) <= 0).sort((a, b) => daysLeft(a) - daysLeft(b));
+    const buy = db.shopping.filter(i => !i.done);
+    return [el("h1", {textContent: (now.getMonth() + 1) + "月" + now.getDate() + "日(" + WD[weekday(now)] + ")"}),
+      heading("ゴミ"), list(garbage),
+      heading("やる家事"), list(due.map(c => choreRow(c)), "今日やる家事はありません"),
+      heading("買うもの"), list(shoppingRows(buy), "買うものはありません")];
+  },
+  shopping() {
+    const input = el("input", {type: "text", placeholder: "買うものを入力", maxLength: 100, enterKeyHint: "done", ariaLabel: "買うもの"});
+    const form = el("form", {className: "add", onsubmit: (e) => {
+      e.preventDefault();
+      const name = input.value.trim();
+      if (!name) return;
+      change(() => db.shopping.push({id: db.next++, name, done: false}));
+      $("main").querySelector("input").focus(); // 続けて入力できるように
+    }}, input, el("button", {className: "primary", textContent: "追加", style: "flex:none"}));
+    const buy = db.shopping.filter(i => !i.done), done = db.shopping.filter(i => i.done);
+    return [el("h1", {textContent: "買い物"}), form, list(shoppingRows(buy), "買うものはありません"),
+      ...(done.length ? [heading("買ったもの"), list(shoppingRows(done)),
+        el("button", {className: "danger wide", textContent: "買ったものをまとめて消す", onclick: () =>
+          change(() => db.shopping = db.shopping.filter(i => !i.done), "買ったものを消しました")})] : [])];
+  },
+  chores() {
+    const rows = [...db.chores].sort((a, b) => daysLeft(a) - daysLeft(b)).map(c => choreRow(c, true));
+    return [el("h1", {textContent: "家事"}), list(rows, "掃除や交換など、くり返す家事を登録します"),
+      addButton("家事を追加", () => choreSheet())];
+  },
+  garbage() {
+    const week = [0, 1, 2, 3, 4, 5, 6].map(n => {
+      const d = addDays(n), names = garbageOn(d);
+      return names.length && el("div", {className: "row"},
+        text(names.join("、"), (n === 0 ? "今日 " : n === 1 ? "明日 " : "") + (d.getMonth() + 1) + "/" + d.getDate() + "(" + WD[weekday(d)] + ")"));
+    }).filter(Boolean);
+    const rows = db.garbage.map(g => el("div", {className: "row"}, el("button", {className: "body", style: "padding:0", onclick: () => garbageSheet(g)},
+      text(g.name, (g.weeks.length ? "第" + g.weeks.join("・") : "毎週") + " " + g.weekdays.map(d => WD[d]).join("・") + "曜"))));
+    return [el("h1", {textContent: "ゴミの日"}), heading("これから7日間"), list(week, "収集の予定はありません"),
+      heading("登録した曜日(押すと変更)"), list(rows, "まだ登録がありません"), addButton("ゴミの日を追加", () => garbageSheet())];
+  },
+};
 
-for (const table of ["shopping", "chores", "garbage"])
-  $("f-" + table).onsubmit = async (e) => {
+function openSheet(title, fields, onSave, onDelete) {
+  const error = el("p", {id: "error", role: "alert"});
+  $("form").replaceChildren(el("h3", {textContent: title}), ...fields, error,
+    el("div", {className: "actions"},
+      onDelete && el("button", {type: "button", className: "danger", textContent: "削除", onclick: () => { $("sheet").close(); onDelete(); }}),
+      el("button", {type: "button", className: "primary", textContent: "やめる", style: "margin-left:auto;background:var(--soft);color:var(--accent)", onclick: () => $("sheet").close()}),
+      el("button", {className: "primary", textContent: "保存", style: "margin-left:0"})));
+  $("form").onsubmit = (e) => {
     e.preventDefault();
-    const data = new FormData(e.target), body = {name: data.get("name")};
-    if (table === "chores") body.interval_days = Number(data.get("interval_days"));
-    if (table === "garbage") {
-      body.weekdays = data.getAll("weekdays").map(Number);
-      body.weeks = data.getAll("weeks").map(Number);
-      if (!body.weekdays.length) return $("message").textContent = "ゴミの日は曜日を選んでください", scrollTo(0, 0);
-    }
-    await api("POST", table, body);
-    e.target.reset();
+    const message = onSave(new FormData($("form")));
+    if (message) error.textContent = message; else $("sheet").close();
   };
+  $("sheet").showModal();
+}
+const field = (label, input) => el("label", {className: "field"}, label, input);
+const nameInput = (value, placeholder) => el("input", {type: "text", name: "name", value: value || "", placeholder, maxLength: 100, required: true});
+function upsert(key, old, values) {
+  change(() => old ? Object.assign(db[key].find(i => i.id === old.id), values) : db[key].push({id: db.next++, ...values}));
+}
+const remover = (key, item) => item && (() => change(() => without(key, item), "「" + item.name + "」を削除しました"));
+
+function choreSheet(c) {
+  const days = el("input", {type: "number", name: "days", min: 1, max: 3650, value: c ? c.interval_days : 14, required: true, inputMode: "numeric"});
+  const presets = el("div", {className: "chips"}, ...[["毎週", 7], ["2週間", 14], ["毎月", 30], ["3か月", 90]].map(([label, n]) =>
+    el("button", {type: "button", textContent: label, onclick: () => days.value = n})));
+  openSheet(c ? "家事を変更" : "家事を追加",
+    [field("家事の名前", nameInput(c?.name, "エアコンのフィルター掃除")), field("何日ごと", days), presets],
+    (data) => {
+      const name = data.get("name").trim();
+      if (!name) return "名前を入力してください";
+      upsert("chores", c, {name, interval_days: Number(data.get("days"))});
+    }, remover("chores", c));
+}
+
+function garbageSheet(g) {
+  const name = nameInput(g?.name, "燃えるゴミ");
+  const chips = (key, values, label, selected) => el("div", {className: "chips"}, ...values.map(v =>
+    el("label", {}, el("input", {type: "checkbox", name: key, value: v, checked: !!selected?.includes(v)}), el("span", {textContent: label(v)}))));
+  const presets = el("div", {className: "chips"}, ...["燃えるゴミ", "燃えないゴミ", "プラ", "資源ゴミ"].map(t =>
+    el("button", {type: "button", textContent: t, onclick: () => name.value = t})));
+  openSheet(g ? "ゴミの日を変更" : "ゴミの日を追加",
+    [field("ゴミの種類", name), presets,
+      el("label", {className: "field", textContent: "曜日"}), chips("wd", [0, 1, 2, 3, 4, 5, 6], v => WD[v], g?.weekdays),
+      el("label", {className: "field", textContent: "第何週(毎週なら選ばない)"}), chips("wk", [1, 2, 3, 4, 5], v => "第" + v, g?.weeks)],
+    (data) => {
+      const values = {name: data.get("name").trim(), weekdays: data.getAll("wd").map(Number), weeks: data.getAll("wk").map(Number)};
+      if (!values.name) return "名前を入力してください";
+      if (!values.weekdays.length) return "曜日を選んでください";
+      upsert("garbage", g, values);
+    }, remover("garbage", g));
+}
+
+const TABS = [["today", "今日", "M3 11l9-7 9 7M5 10v10h14V10"],
+  ["shopping", "買い物", "M3 4h2l2.5 11h10l2.5-8H6.5M9 20h.01M17 20h.01"],
+  ["chores", "家事", "M4 12a8 8 0 1 0 2.5-5.8M4 4v4h4M9 12l2 2 4-4"],
+  ["garbage", "ゴミ", "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"]];
+$("nav").append(...TABS.map(([id, label, path]) => {
+  const b = el("button", {id: "tab-" + id, onclick: () => { tab = id; $("toast").hidden = true; render(); scrollTo(0, 0); }});
+  b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + path + '"/></svg>' + label;
+  return b;
+}));
+
+function render() {
+  $("main").replaceChildren(...views[tab]());
+  for (const [id] of TABS) $("tab-" + id).ariaCurrent = id === tab ? "page" : null;
+}
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
-load();
-document.addEventListener("visibilitychange", () => document.hidden || load());
+document.addEventListener("visibilitychange", () => document.hidden || render());
+render();
 </script>
 </html>
