@@ -95,6 +95,10 @@ class Task(BaseModel):
     done: bool = False
 
 
+class Belonging(Item):
+    checked: date | None = None
+
+
 class Instructions(BaseModel):
     text: str = Field(max_length=1000)
 
@@ -290,7 +294,8 @@ def create_app(db_path=None):
         day = today()
         return {"today": day.isoformat(), "message": store.message(day),
                 "shopping": store.shopping(), "chores": store.chores(day),
-                "garbage": store.garbage(), "tasks": store.tasks(), "greeting": store.greeting(day.isoformat())}
+                "garbage": store.garbage(), "tasks": store.tasks(), "belongings": store.belongings(),
+                "running_out": store.running_out(day), "greeting": store.greeting(day.isoformat())}
 
     @app.post("/api/chat")
     async def talk(body: Chat, background: BackgroundTasks):
@@ -460,7 +465,10 @@ def create_app(db_path=None):
 
     @app.patch("/api/shopping/{item_id}", status_code=204)
     def check_shopping(item_id: int, body: Done):
+        before = next((i for i in store.shopping() if i["id"] == item_id), None)
         found(store.set_shopping_done(item_id, body.done))
+        if bool(before["done"]) != body.done:
+            store.record_purchase(before["name"], today(), body.done)
 
     @app.post("/api/chores", status_code=201)
     def add_chore(c: Chore):
@@ -479,7 +487,10 @@ def create_app(db_path=None):
 
     @app.put("/api/shopping/{item_id}", status_code=204)
     def put_shopping(item_id: ItemId, i: ShoppingItem):
+        before = next((x for x in store.shopping() if x["id"] == item_id), None)
         store.put("shopping", item_id, {"name": i.name, "done": int(i.done)})
+        if before and bool(before["done"]) != i.done:
+            store.record_purchase(i.name, today(), i.done)
 
     @app.put("/api/chores/{item_id}", status_code=204)
     def put_chore(item_id: ItemId, c: Chore):
@@ -495,6 +506,10 @@ def create_app(db_path=None):
     def put_task(item_id: ItemId, t: Task):
         store.put("tasks", item_id, {"title": t.title, "date": t.date and t.date.isoformat(),
                                      "time": t.time, "done": int(t.done)})
+
+    @app.put("/api/belongings/{item_id}", status_code=204)
+    def put_belonging(item_id: ItemId, b: Belonging):
+        store.put("belongings", item_id, {"name": b.name, "checked": b.checked and b.checked.isoformat()})
 
     @app.delete("/api/{table}/{item_id}", status_code=204)
     def delete(table: str, item_id: int):

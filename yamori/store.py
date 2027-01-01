@@ -24,6 +24,8 @@ CREATE TABLE IF NOT EXISTS sent(day TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS tasks(
   id INTEGER PRIMARY KEY, title TEXT NOT NULL, date TEXT, time TEXT,
   done INTEGER NOT NULL DEFAULT 0, reminded INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS purchases(name TEXT NOT NULL, day TEXT NOT NULL, PRIMARY KEY(name, day));
+CREATE TABLE IF NOT EXISTS belongings(id INTEGER PRIMARY KEY, name TEXT NOT NULL, checked TEXT);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS profile(
   id INTEGER PRIMARY KEY CHECK (id = 1), text TEXT NOT NULL, upto INTEGER NOT NULL);
@@ -33,7 +35,7 @@ CREATE TABLE IF NOT EXISTS subscriptions(
   endpoint TEXT PRIMARY KEY, p256dh TEXT NOT NULL, auth TEXT NOT NULL);
 """
 
-TABLES = {"shopping", "chores", "garbage", "tasks"}
+TABLES = {"shopping", "chores", "garbage", "tasks", "belongings"}
 
 
 def _ints(text):
@@ -182,6 +184,35 @@ class Store:
         self._run("DELETE FROM messages WHERE conversation_id=?", conversation_id)
         return self._run("DELETE FROM conversations WHERE id=?", conversation_id)
 
+    # 買った記録と「そろそろ切れそう」
+    def record_purchase(self, name, day, done=True):
+        if done:
+            self._run("INSERT OR IGNORE INTO purchases VALUES(?,?)", name, day.isoformat())
+        else:  # 同じ日の押し間違いは取り消す
+            self._run("DELETE FROM purchases WHERE name=? AND day=?", name, day.isoformat())
+
+    def running_out(self, today):
+        """3回以上買った物のうち、いつもの間隔に近づいた(過ぎた)ものを返す。"""
+        history = {}
+        for row in self._all("SELECT name, day FROM purchases ORDER BY day"):
+            history.setdefault(row["name"], []).append(date.fromisoformat(row["day"]))
+        pending = {i["name"] for i in self.shopping() if not i["done"]}
+        result = []
+        for name, days in history.items():
+            days = days[-6:]
+            if len(days) < 3 or name in pending:
+                continue
+            interval = (days[-1] - days[0]).days / (len(days) - 1)
+            since = (today - days[-1]).days
+            # 間隔の3倍を過ぎたら、もう買わない物とみなす
+            if interval >= 2 and interval * 0.85 <= since <= interval * 3:
+                result.append({"name": name, "since": since, "interval": round(interval)})
+        return result
+
+    # 持ち物
+    def belongings(self):
+        return self._all("SELECT * FROM belongings ORDER BY id")
+
     # 予定とやること
     def tasks(self):
         return self._all("SELECT * FROM tasks ORDER BY done, date IS NULL, date, time IS NULL, time, id")
@@ -299,6 +330,8 @@ class Store:
         if mails := [f"{m['title']}({m['due']})" for m in self.mails()
                      if m["due"] and not m["done"] and m["due"] <= soon]:
             lines.append(f"📄 期限が近い書類: {'、'.join(mails)}")
+        if items := [i["name"] for i in self.running_out(today)]:
+            lines.append(f"🧴 そろそろ切れそう: {'、'.join(items)}")
         return "\n".join(lines)
 
     def claim_notification(self, slot):

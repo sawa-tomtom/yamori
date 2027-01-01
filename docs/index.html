@@ -95,6 +95,7 @@ button{transition:transform .1s,filter .1s}button:active:not(.dot){transform:sca
 .brand b{font-size:1.25rem;color:var(--accent)}.hero .brand .date{margin-left:auto}
 .taskform{display:grid;gap:.5rem;margin-bottom:.8rem}.taskform .add{margin:0}.taskform .add input{flex:1;min-width:0}
 .ask{margin:.8rem 0 0}.ask input{flex:1;min-width:0}
+.list+.add{margin-top:.6rem}.heroactions{display:flex;gap:.6rem}.heroactions button{flex:1;margin:0}
 #error{color:var(--warn);margin:.5rem 0 0;min-height:1.5em}
 #toast{position:fixed;left:1rem;right:1rem;bottom:calc(5.5rem + env(safe-area-inset-bottom));max-width:32rem;margin:auto;background:var(--text);color:var(--bg);
   border-radius:12px;padding:.4rem .4rem .4rem 1rem;display:flex;align-items:center;gap:.5rem}
@@ -107,15 +108,17 @@ button{transition:transform .1s,filter .1s}button:active:not(.dot){transform:sca
 <script>
 const KEY = "yamori-demo"; // 以前の版のデータを引き継ぐ
 const WD = "月火水木金土日";
-let db = {next: 1, shopping: [], chores: [], garbage: [], tasks: []};
+let db = {next: 1, shopping: [], chores: [], garbage: [], tasks: [], belongings: []};
 try { db = JSON.parse(localStorage.getItem(KEY)) || db; } catch {}
 db.tasks = db.tasks || [];
+db.belongings = db.belongings || [];
+let runningOut = [];
 let server = false, queue = Promise.resolve();
 let messages = [], conversation = null, conversations = [], memories = [];
 let draft = "", waiting = false, greeting = null, profile = "", categories = [], instructions = "", notifyInfo = {topic: "", hours: []};
 let mail = {categories: [], folder: "", inbox: "", items: []}, shots = [], editing = null, busy = "", search = "";
 const HEADERS = {"x-yamori": "1", "content-type": "application/json"};
-const TABLES = ["shopping", "chores", "garbage", "tasks"];
+const TABLES = ["shopping", "chores", "garbage", "tasks", "belongings"];
 let tab = "home", toastTimer;
 
 const $ = (id) => document.getElementById(id);
@@ -185,7 +188,8 @@ async function pull() {
     const s = await res.json();
     db = {next: 1, shopping: s.shopping.map(i => ({...i, done: !!i.done})),
       chores: s.chores.map(({days_left, ...c}) => c), garbage: s.garbage,
-      tasks: s.tasks.map(({reminded, ...t}) => ({...t, done: !!t.done}))};
+      tasks: s.tasks.map(({reminded, ...t}) => ({...t, done: !!t.done})), belongings: s.belongings};
+    runningOut = s.running_out;
     server = true;
     const typing = tab === "wish" && document.activeElement?.tagName === "TEXTAREA";
     const get = async (path) => (await fetch("api/" + path, {cache: "no-store"})).json();
@@ -255,7 +259,9 @@ const views = {
       server && greeting
         ? el("button", {className: "said", textContent: greeting.text, onclick: () => openConversation(greeting.conversation_id)})
         : el("h1", {textContent: hello}),
-      server && el("button", {className: "primary", textContent: "なんか話しかけて", onclick: talkToMe}));
+      el("div", {className: "heroactions"},
+        server && el("button", {className: "primary", textContent: "なんか話しかけて", onclick: talkToMe}),
+        el("button", {className: "pill only", textContent: "いってきます", onclick: () => go("leave")})));
     const todayKey = ymd(now), tomorrowKey = ymd(addDays(1));
     const open = db.tasks.filter(t => !t.done);
     const agenda = open.filter(t => t.date && t.date <= todayKey).sort(byWhen);
@@ -271,9 +277,14 @@ const views = {
         conversation = null; messages = []; tab = "chat"; send();
       }}, input, el("button", {className: "send", ariaLabel: "頼む"}, icon("up")));
     }
+    const low = runningOut.filter(r => !db.shopping.some(i => !i.done && i.name === r.name));
     return [hero, ask,
       heading("今日やること"), list(today, "今日は何もありません。ゆっくりしてね"),
       ...(tomorrow.length ? [heading("明日"), list(tomorrow.map(taskRow))] : []),
+      ...(low.length ? [heading("そろそろ切れそう"), list(low.map(r => el("div", {className: "row"},
+        text(r.name, "約" + r.interval + "日ごと・前回から" + r.since + "日"),
+        el("button", {className: "pill", textContent: "リストへ", onclick: () =>
+          change(() => db.shopping.push({id: newId(), name: r.name, done: false}), "「" + r.name + "」を買い物に追加しました")}))))] : []),
       heading("くらし"), el("div", {className: "tiles"},
         tile("calendar", "予定", open.length ? open.length + "件" : "", () => go("tasks")),
         tile("cart", "買い物", buy ? buy + "件" : "", () => go("shopping")),
@@ -366,6 +377,31 @@ const views = {
         await request("POST", "memories/organize");
         render(); // 変化がなくてもボタンを戻す
       })];
+  },
+  leave() {
+    const todayKey = ymd(new Date());
+    const input = el("input", {type: "text", placeholder: "持ち物を追加(例: 鍵)", maxLength: 100, ariaLabel: "持ち物", enterKeyHint: "done"});
+    const form = el("form", {className: "add", onsubmit: (e) => {
+      e.preventDefault();
+      const name = input.value.trim();
+      if (name) change(() => db.belongings.push({id: newId(), name, checked: null}));
+    }}, input, el("button", {className: "primary", textContent: "追加", style: "flex:none"}));
+    const rows = db.belongings.map(b => el("div", {className: "row" + (b.checked === todayKey ? " done" : "")},
+      el("button", {className: "body check", ariaPressed: String(b.checked === todayKey), onclick: () => change(() => {
+        const t = db.belongings.find(x => x.id === b.id);
+        t.checked = t.checked === todayKey ? null : todayKey;
+      })}, el("i"), b.name),
+      el("button", {className: "x", textContent: "×", ariaLabel: b.name + "を削除", onclick: () =>
+        change(() => without("belongings", b), "「" + b.name + "」を削除しました")})));
+    const ready = db.belongings.length && db.belongings.every(b => b.checked === todayKey);
+    const garbage = garbageOn(new Date());
+    const plans = db.tasks.filter(t => !t.done && t.date && t.date <= todayKey).sort(byWhen);
+    const buy = db.shopping.filter(i => !i.done);
+    return [back(), el("h1", {textContent: ready ? "いってらっしゃい！" : "いってきます"}),
+      heading("持ち物(毎日チェックし直せます)"), list(rows, "鍵、財布、社員証など、忘れやすい物を登録してね"), form,
+      ...(garbage.length ? [heading("ゴミを出した？"), list([el("div", {className: "row"}, icon("trash"), text(garbage.join("、")))])] : []),
+      ...(plans.length ? [heading("今日の予定"), list(plans.map(taskRow))] : []),
+      ...(buy.length ? [heading("ついでに買う"), list(shoppingRows(buy))] : [])];
   },
   tasks() {
     const title = el("input", {type: "text", placeholder: "やること、予定", maxLength: 100, required: true, ariaLabel: "予定の内容"});
@@ -813,7 +849,7 @@ const TABS = [["home", "ホーム", "M3 11l9-7 9 7M5 10v10h14V10"],
   ["chat", "チャット", "M4 5h16v11H9l-5 4z"],
   ["scan", "書類", "M3 7a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"],
   ["robot", "ロボット", "M6 8h12v11H6zM12 8V4M9 13h.01M15 13h.01M3 12v4M21 12v4"]];
-const PARENT = {tasks: "home", shopping: "home", chores: "home", garbage: "home", memory: "home", notify: "home", wish: "home", history: "chat"};
+const PARENT = {leave: "home", tasks: "home", shopping: "home", chores: "home", garbage: "home", memory: "home", notify: "home", wish: "home", history: "chat"};
 function go(id) {
   tab = id; $("toast").hidden = true; render(); scrollTo(0, 0);
   $("main").classList.remove("enter"); void $("main").offsetWidth; $("main").classList.add("enter");

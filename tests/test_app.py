@@ -391,3 +391,32 @@ def test_task_api(client):
     assert client.get("/api/state").json()["tasks"][0]["title"] == "掃除"
     assert client.put("/api/tasks/5", json={**body, "time": "9時"}, headers=H).status_code == 422
     assert client.delete("/api/tasks/5", headers=H).status_code == 204
+
+
+def test_running_out(tmp_path):
+    s = Store(tmp_path / "t.db")
+    for day in (1, 11, 21):
+        s.record_purchase("洗剤", date(2027, 1, day))
+    s.record_purchase("卵", date(2027, 1, 1))
+    assert s.running_out(date(2027, 1, 25)) == []  # まだ早い
+    assert s.running_out(date(2027, 1, 30)) == [{"name": "洗剤", "since": 9, "interval": 10}]
+    assert "そろそろ切れそう: 洗剤" in s.message(date(2027, 1, 30))
+    assert s.running_out(date(2027, 3, 30)) == []  # 間が空きすぎた物は出さない
+    s.add_shopping("洗剤")
+    assert s.running_out(date(2027, 1, 30)) == []  # もうリストにある
+    assert run_tool(s, date(2027, 2, 1), "mark_bought", {"id": 1})[1] == "買った: 洗剤"
+    s.record_purchase("洗剤", date(2027, 2, 1), done=False)
+    assert len(s._all("SELECT * FROM purchases WHERE name='洗剤'")) == 3
+
+
+def test_purchase_and_belongings_api(client, tmp_path):
+    client.put("/api/shopping/1", json={"name": "米", "done": False}, headers=H)
+    client.put("/api/shopping/1", json={"name": "米", "done": True}, headers=H)
+    s = Store(tmp_path / "t.db")
+    assert [r["name"] for r in s._all("SELECT name FROM purchases")] == ["米"]
+    client.patch("/api/shopping/1", json={"done": False}, headers=H)
+    assert s._all("SELECT name FROM purchases") == []
+    body = {"name": "鍵", "checked": "2027-01-05"}
+    assert client.put("/api/belongings/3", json=body, headers=H).status_code == 204
+    assert client.get("/api/state").json()["belongings"] == [{"id": 3, **body}]
+    assert client.delete("/api/belongings/3", headers=H).status_code == 204
