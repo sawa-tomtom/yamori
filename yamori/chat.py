@@ -32,7 +32,7 @@ TOOLS = [
     _tool("finish_chore", "家事を今日やったと記録する",
           {"id": {"type": "integer", "description": "家事のID"}}),
     _tool("remember", "利用者本人について、今後の会話でも役立つことを覚える",
-          {"fact": {"type": "string", "description": "短い一文。例: 辛いものが苦手"}}),
+          {"fact": {"type": "string", "description": "事実を1つだけ、短い一文で。複数あれば1つずつ呼ぶ。例: 辛いものが苦手"}}),
     _tool("search_documents", "保存した書類を言葉で検索して、内容を読む",
           {"query": {"type": "string", "description": "探す言葉。例: 保険"}}),
 ]

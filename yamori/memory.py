@@ -29,10 +29,11 @@ async def learn(store, message):
         data = await _json(
             '次の発言から、話した本人について今後も役立つ事実だけを抜き出し、{"facts": ["短い一文"]} の形で返してください。\n'
             "対象: 好み、苦手、仕事や学校、生活の習慣、家族や友人、持ち物、目標、住まい。\n"
+            "1つの文には事実を1つだけ入れ、25字以内にします。\n"
             "質問、頼みごと、その場限りの気分、覚え済みのこと、推測は含めません。なければ空の配列。\n"
             f"覚え済み:\n{known}\n発言:\n{message[:1500]}")
         facts = data["facts"]
-        for fact in facts[:3] if isinstance(facts, list) else []:
+        for fact in facts[:8] if isinstance(facts, list) else []:
             fact = str(fact).strip()[:200]
             if acceptable(fact):
                 store.add_memory(fact)
@@ -78,3 +79,28 @@ async def classify(store):
     for m in pending:
         category = chosen.get(m["id"])
         store.set_memory_category(m["id"], category if category in CATEGORIES else "その他")
+
+
+async def split(store):
+    """文章のかたまりで覚えたものを、短い項目に分けて分類する。"""
+    long = [m for m in store.memories() if not m["tidy"] and (len(m["text"]) > 30 or "\n" in m["text"])]
+    for memory in long[:10]:
+        try:
+            data = await _json(
+                "次の記録を、1項目に1つの事実だけを持つ短い文に分けて、分類してください。"
+                "事実は落とさず、書かれていないことは足さないでください。\n"
+                f"分類は: {'、'.join(CATEGORIES)}\n"
+                '{"items": [{"text": "短い文", "category": "分類"}]} の形で返してください。\n'
+                f"記録:\n{memory['text'][:1000]}")
+            items = [(str(i["text"]).strip()[:100],
+                      i["category"] if i["category"] in CATEGORIES else "その他") for i in data["items"]]
+        except (ChatError, ValueError, KeyError, TypeError) as e:
+            log.warning("記憶の整理に失敗しました: %s", type(e).__name__)
+            return
+        if items := [(text, category) for text, category in items if acceptable(text)]:
+            store.split_memory(memory, items)
+
+
+async def organize(store):
+    await split(store)
+    await classify(store)

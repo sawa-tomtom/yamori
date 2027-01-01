@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from yamori import memory, scan
 from yamori.chat import system_prompt
 from yamori.memory import classify as real_classify
+from yamori.memory import split as real_split
 from yamori.memory import learn as real_learn
 from yamori.app import check_in, create_app
 from yamori.store import Store, collects_on
@@ -31,6 +32,7 @@ def isolated(monkeypatch, tmp_path):
     async def no_classify(store):
         return None
     monkeypatch.setattr("yamori.memory.classify", no_classify)
+    monkeypatch.setattr("yamori.memory.organize", no_classify)
 
     async def no_send(topic):
         return True
@@ -337,3 +339,18 @@ def test_classify(monkeypatch, tmp_path):
     s.add_memory("大学生")
     asyncio.run(real_classify(s))
     assert [m["category"] for m in s.memories()] == ["好き・苦手", "その他"]
+
+
+def test_split_and_restore(monkeypatch, tmp_path):
+    async def fake(messages, tools=None, format=None):
+        return {"content": '{"items": [{"text": "大学生", "category": "仕事・学校"}, {"text": "辛いものが苦手", "category": "好き・苦手"}]}'}
+    monkeypatch.setattr("yamori.memory.ask_ollama", fake)
+    s = Store(tmp_path / "t.db")
+    long = "私は大学生で、それから辛いものがすごく苦手なので覚えておいてほしいです"
+    s.add_memory(long)
+    asyncio.run(real_split(s))
+    assert [(m["text"], m["category"]) for m in s.memories()] == [("大学生", "仕事・学校"), ("辛いものが苦手", "好き・苦手")]
+    assert s.restore_memory(s.originals()[0]["id"]) == 1
+    assert [m["text"] for m in s.memories()] == [long]
+    asyncio.run(real_split(s))  # 戻したものは分け直さない
+    assert len(s.memories()) == 1

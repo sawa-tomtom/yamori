@@ -69,7 +69,7 @@ class Chat(BaseModel):
 
 
 class Memory(BaseModel):
-    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
 
 
 Corner = tuple[Annotated[float, Field(ge=0, le=1)], Annotated[float, Field(ge=0, le=1)]]
@@ -276,7 +276,7 @@ def create_app(db_path=None):
 
     async def remember_from(content):
         await memory.learn(store, content)
-        await memory.classify(store)
+        await memory.organize(store)
         await memory.summarize(store)
 
     async def retitle(conversation_id):
@@ -389,6 +389,18 @@ def create_app(db_path=None):
     def memories():
         return store.memories()
 
+    @app.post("/api/memories/organize", status_code=204)
+    async def organize_memories():
+        await memory.organize(store)
+
+    @app.get("/api/memory-originals")
+    def memory_originals():
+        return store.originals()
+
+    @app.post("/api/memory-originals/{original_id}/restore", status_code=204)
+    def restore_memory(original_id: int):
+        found(store.restore_memory(original_id))
+
     @app.get("/api/memory-categories")
     def memory_categories():
         return memory.CATEGORIES
@@ -400,7 +412,7 @@ def create_app(db_path=None):
     @app.post("/api/memories", status_code=201)
     def add_memory(m: Memory, background: BackgroundTasks):
         store.add_memory(m.text)
-        background.add_task(memory.classify, store)
+        background.add_task(memory.organize, store)
 
     @app.delete("/api/memories/{memory_id}", status_code=204)
     def delete_memory(memory_id: int):

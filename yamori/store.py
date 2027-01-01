@@ -21,6 +21,8 @@ CREATE TABLE IF NOT EXISTS mails(
   id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, category TEXT NOT NULL, due TEXT,
   summary TEXT NOT NULL, path TEXT NOT NULL, created TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS sent(day TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS memory_originals(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, text TEXT NOT NULL, new_ids TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS profile(
   id INTEGER PRIMARY KEY CHECK (id = 1), text TEXT NOT NULL, upto INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS greetings(
@@ -59,6 +61,8 @@ class Store:
                     COMMIT;""")
             if "category" not in [r["name"] for r in db.execute("PRAGMA table_info(memories)")]:
                 db.execute("ALTER TABLE memories ADD COLUMN category TEXT NOT NULL DEFAULT ''")
+            if "tidy" not in [r["name"] for r in db.execute("PRAGMA table_info(memories)")]:
+                db.execute("ALTER TABLE memories ADD COLUMN tidy INTEGER NOT NULL DEFAULT 0")
             if "body" not in [r["name"] for r in db.execute("PRAGMA table_info(mails)")]:
                 db.execute("ALTER TABLE mails ADD COLUMN body TEXT NOT NULL DEFAULT ''")
 
@@ -184,6 +188,31 @@ class Store:
 
     def set_memory_category(self, memory_id, category):
         self._run("UPDATE memories SET category=? WHERE id=?", category, memory_id)
+
+    def split_memory(self, memory, items):
+        """長い記憶を、短い項目 (文章, 分類) に置き換える。元の文章は残しておく。"""
+        self.delete_memory(memory["id"])
+        new_ids = []
+        with self._db() as db:
+            for text, category in items:
+                row = db.execute("INSERT OR IGNORE INTO memories(text, category, tidy) VALUES(?,?,1)", (text, category))
+                if row.rowcount:
+                    new_ids.append(row.lastrowid)
+            db.execute("INSERT INTO memory_originals(text, new_ids) VALUES(?,?)",
+                       (memory["text"], ",".join(map(str, new_ids))))
+
+    def originals(self):
+        return self._all("SELECT id, text FROM memory_originals ORDER BY id DESC")
+
+    def restore_memory(self, original_id):
+        rows = self._all("SELECT * FROM memory_originals WHERE id=?", original_id)
+        if not rows:
+            return 0
+        for new_id in _ints(rows[0]["new_ids"]):
+            self.delete_memory(new_id)
+        # 戻した文章は、もう自動では分けない
+        self._run("INSERT OR IGNORE INTO memories(text, tidy) VALUES(?,1)", rows[0]["text"])
+        return self._run("DELETE FROM memory_originals WHERE id=?", original_id)
 
     def delete_memory(self, memory_id):
         # 要約に入っていた記憶を消したら、要約は作り直す
