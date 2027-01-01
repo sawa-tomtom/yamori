@@ -1,5 +1,5 @@
 // オフラインでも開けるようにする。つながる時は新しい版を取り、だめなら保存した版を使う
-const CACHE = "yamori-v16";
+const CACHE = "yamori-v17";
 const FILES = ["./", "manifest.webmanifest", "gecko-180.png", "gecko-192.png", "gecko-512.png"];
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, {cache: "reload"})))).then(() => self.skipWaiting()));

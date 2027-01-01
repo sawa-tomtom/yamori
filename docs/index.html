@@ -231,7 +231,15 @@ const views = {
     const upload = el("input", {type: "file", accept: "application/pdf,image/jpeg,image/png", multiple: true, hidden: true,
       onchange: () => importFiles([...upload.files])});
     const results = el("div");
-    const show = (items) => results.replaceChildren(list(items.map(mailRow), search ? "見つかりません" : "まだありません"));
+    // 分類ごとに分け、期限があるものを先に(期限の近い順)
+    const show = (items) => {
+      const order = (m) => m.due && !m.done ? m.due : "9999";
+      const groups = mail.categories.flatMap(c => {
+        const found = items.filter(m => m.category === c).sort((a, b) => order(a) < order(b) ? -1 : order(a) > order(b) ? 1 : b.id - a.id);
+        return found.length ? [heading(c + " (" + found.length + ")"), list(found.map(mailRow))] : [];
+      });
+      results.replaceChildren(...(groups.length ? groups : [list([], search ? "見つかりません" : "まだありません")]));
+    };
     const box = el("input", {type: "text", value: search, placeholder: "書類を検索(中の文字も対象)", ariaLabel: "書類を検索",
       oninput: async () => {
         const q = search = box.value;
