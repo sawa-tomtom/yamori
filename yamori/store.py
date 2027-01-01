@@ -71,6 +71,14 @@ class Store:
         return [{"endpoint": r["endpoint"], "keys": {"p256dh": r["p256dh"], "auth": r["auth"]}}
                 for r in self._all("SELECT * FROM subscriptions")]
 
+    def put(self, table, item_id, values):
+        """IDを指定して保存する(なければ追加)。画面での変更や「元に戻す」に使う。"""
+        if table not in TABLES:
+            raise ValueError(table)
+        row = {"id": item_id, **values}
+        self._run(f"INSERT OR REPLACE INTO {table}({', '.join(row)}) "
+                  f"VALUES({', '.join('?' * len(row))})", *row.values())
+
     # 買い物
     def shopping(self):
         return self._all("SELECT * FROM shopping ORDER BY done, id")

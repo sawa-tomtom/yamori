@@ -9,7 +9,8 @@ from zoneinfo import ZoneInfo
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi import Path as PathParam
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StringConstraints
 
@@ -19,7 +20,8 @@ from .store import Store
 
 log = logging.getLogger("yamori")
 TZ = ZoneInfo(os.getenv("YAMORI_TZ", "Asia/Tokyo"))
-STATIC = Path(__file__).parent / "static"
+# 画面は GitHub Pages 版と同じもの
+WEB = Path(__file__).parent.parent / "docs"
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 
@@ -35,6 +37,10 @@ class Done(BaseModel):
 class Chore(Item):
     interval_days: int = Field(ge=1, le=3650)
     last_done: date | None = None
+
+
+class ShoppingItem(Item):
+    done: bool
 
 
 class Garbage(Item):
@@ -120,16 +126,6 @@ def create_app(db_path=None):
         if not count:
             raise HTTPException(404, "見つかりません")
 
-    @app.get("/")
-    def index():
-        return FileResponse(STATIC / "index.html")
-
-    @app.get("/sw.js")
-    def service_worker():
-        return FileResponse(STATIC / "sw.js", media_type="text/javascript")
-
-    app.mount("/static", StaticFiles(directory=STATIC), name="static")
-
     @app.get("/api/push/key")
     def push_key():
         return {"key": push.public_key}
@@ -178,6 +174,23 @@ def create_app(db_path=None):
     def add_garbage(g: Garbage):
         store.add_garbage(g.name, g.weekdays, g.weeks)
 
+    ItemId = Annotated[int, PathParam(ge=1, le=2**53)]
+    join = lambda xs: ",".join(map(str, sorted(set(xs))))
+
+    @app.put("/api/shopping/{item_id}", status_code=204)
+    def put_shopping(item_id: ItemId, i: ShoppingItem):
+        store.put("shopping", item_id, {"name": i.name, "done": int(i.done)})
+
+    @app.put("/api/chores/{item_id}", status_code=204)
+    def put_chore(item_id: ItemId, c: Chore):
+        store.put("chores", item_id, {"name": c.name, "interval_days": c.interval_days,
+                                      "last_done": c.last_done and c.last_done.isoformat()})
+
+    @app.put("/api/garbage/{item_id}", status_code=204)
+    def put_garbage(item_id: ItemId, g: Garbage):
+        store.put("garbage", item_id, {"name": g.name, "weekdays": join(g.weekdays),
+                                       "weeks": join(g.weeks)})
+
     @app.delete("/api/{table}/{item_id}", status_code=204)
     def delete(table: str, item_id: int):
         try:
@@ -185,4 +198,6 @@ def create_app(db_path=None):
         except ValueError:
             raise HTTPException(404, "見つかりません")
 
+    # API より後に置く
+    app.mount("/", StaticFiles(directory=WEB, html=True), name="web")
     return app

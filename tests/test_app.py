@@ -54,9 +54,22 @@ def test_rejects_bad_requests(client):
 
 
 def test_app_files(client):
-    for path in ("/sw.js", "/static/manifest.webmanifest", "/static/icon-180.png",
-                 "/static/icon-192.png", "/static/icon-512.png"):
+    for path in ("/", "/sw.js", "/manifest.webmanifest", "/gecko-180.png",
+                 "/gecko-192.png", "/gecko-512.png"):
         assert client.get(path).status_code == 200, path
+
+
+def test_put_and_restore(client):
+    big = 180000000000001
+    for path, body in (("shopping", {"name": "牛乳", "done": True}),
+                       ("chores", {"name": "掃除", "interval_days": 7, "last_done": None}),
+                       ("garbage", {"name": "プラ", "weekdays": [4, 1], "weeks": []})):
+        assert client.put(f"/api/{path}/{big}", json=body, headers=H).status_code == 204
+        assert client.put(f"/api/{path}/{big}", json=body, headers=H).status_code == 204
+        assert client.put(f"/api/{path}/{big}", json=body).status_code == 403
+    state = client.get("/api/state").json()
+    assert [len(state[t]) for t in ("shopping", "chores", "garbage")] == [1, 1, 1]
+    assert state["garbage"][0]["weekdays"] == [1, 4]
 
 
 def test_push(client, monkeypatch):
