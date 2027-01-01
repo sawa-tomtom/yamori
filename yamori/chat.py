@@ -1,0 +1,133 @@
+"""ローカルLLM(Ollama)と話して、yamori を操作する。
+
+日付の計算はアプリ側で済ませて渡し、LLM にはどの操作をするかだけ選ばせる。
+削除の操作は渡さない。
+"""
+import json
+import os
+from datetime import timedelta
+
+import httpx
+
+WD = "月火水木金土日"
+MAX_ROUNDS = 5
+
+
+class ChatError(Exception):
+    """利用者にそのまま見せるエラー。"""
+
+
+def _tool(name, description, properties):
+    return {"type": "function", "function": {
+        "name": name, "description": description,
+        "parameters": {"type": "object", "properties": properties,
+                       "required": list(properties)}}}
+
+
+TOOLS = [
+    _tool("add_shopping", "買い物リストに品物を追加する",
+          {"names": {"type": "array", "items": {"type": "string"}, "description": "品物の名前"}}),
+    _tool("mark_bought", "買い物リストの品物を「買った」にする",
+          {"id": {"type": "integer", "description": "買い物リストのID"}}),
+    _tool("finish_chore", "家事を今日やったと記録する",
+          {"id": {"type": "integer", "description": "家事のID"}}),
+]
+
+
+def system_prompt(store, today):
+    def day_line(offset):
+        day = today + timedelta(offset)
+        return f"- {day.isoformat()}({WD[day.weekday()]}): {'、'.join(store.garbage_on(day)) or 'なし'}"
+
+    shopping = [f"- ID {i['id']}: {i['name']}" for i in store.shopping() if not i["done"]]
+    chores = [f"- ID {c['id']}: {c['name']}(期限まで {c['days_left']} 日。0以下はやる時期)"
+              for c in store.chores(today)]
+    return "\n".join([
+        "あなたは家の生活アプリ yamori のアシスタントです。日本語で短く答えます。",
+        "リストを変えるときは必ずツールを使います。頼まれていない操作はしません。",
+        "下にない情報は、分からないと答えます。",
+        f"今日は {today.isoformat()}({WD[today.weekday()]})です。",
+        "今日から8日分のゴミ:", *[day_line(n) for n in range(8)],
+        "まだ買っていない物:", *(shopping or ["- なし"]),
+        "定期的な家事:", *(chores or ["- なし"]),
+    ])
+
+
+def run_tool(store, today, name, args):
+    """操作を実行して、(LLMに返す結果, 画面に出す記録 or None) を返す。"""
+    if name == "add_shopping":
+        names = args.get("names")
+        if isinstance(names, str):
+            names = [names]
+        pending = {i["name"] for i in store.shopping() if not i["done"]}
+        added = []
+        for n in names if isinstance(names, list) else []:
+            n = str(n).strip()[:100]
+            if n and n not in pending:
+                store.add_shopping(n)
+                pending.add(n)
+                added.append(n)
+        if not added:
+            return "追加するものがありません(空、または登録済み)", None
+        return "追加しました", f"買い物リストに追加: {'、'.join(added)}"
+
+    targets = {"mark_bought": store.shopping(), "finish_chore": store.chores(today)}
+    if name not in targets:
+        return "そのツールはありません", None
+    try:
+        item_id = int(args.get("id"))
+    except (TypeError, ValueError):
+        return "IDが正しくありません", None
+    item = next((i for i in targets[name] if i["id"] == item_id), None)
+    if not item:
+        return "そのIDはありません", None
+    if name == "mark_bought":
+        store.set_shopping_done(item_id, True)
+        return "記録しました", f"買った: {item['name']}"
+    store.finish_chore(item_id, today)
+    return "記録しました", f"家事を完了: {item['name']}"
+
+
+async def ask_ollama(messages):
+    url = os.getenv("YAMORI_OLLAMA_URL", "http://127.0.0.1:11434")
+    model = os.getenv("YAMORI_MODEL", "qwen3.5:4b")
+    try:
+        async with httpx.AsyncClient(timeout=180, trust_env=False) as client:
+            res = await client.post(f"{url}/api/chat", json={
+                "model": model, "messages": messages, "tools": TOOLS,
+                "stream": False, "think": False})
+    except httpx.TimeoutException:
+        raise ChatError("返事に時間がかかりすぎました。小さいモデルを試してください。")
+    except httpx.HTTPError:
+        raise ChatError("Ollama につながりません。Ollama が起動しているか確認してください。")
+    if res.status_code == 404:
+        raise ChatError(f"モデルがありません。ターミナルで ollama pull {model} を実行してください。")
+    if res.is_error:
+        raise ChatError(f"Ollama でエラーが起きました({res.status_code})。")
+    return res.json()["message"]
+
+
+async def chat(store, today, history):
+    messages = [{"role": "system", "content": system_prompt(store, today)}, *history]
+    actions = []
+    try:
+        for _ in range(MAX_ROUNDS):
+            reply = await ask_ollama(messages)
+            calls = reply.get("tool_calls")
+            if not calls:
+                return {"reply": reply.get("content", "").strip(), "actions": actions}
+            messages.append(reply)
+            for call in calls:
+                name = call["function"]["name"]
+                args = call["function"].get("arguments") or {}
+                if isinstance(args, str):
+                    args = json.loads(args)
+                result, action = run_tool(store, today, name, args)
+                if action:
+                    actions.append(action)
+                messages.append({"role": "tool", "tool_name": name, "content": result})
+    except (ChatError, json.JSONDecodeError) as e:
+        if not actions:
+            raise ChatError(str(e) if isinstance(e, ChatError) else "返事を読み取れませんでした。")
+    # 操作は済んでいるので、返事が作れなくても記録は返す
+    return {"reply": "", "actions": actions}

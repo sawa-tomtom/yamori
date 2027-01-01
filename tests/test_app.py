@@ -69,3 +69,36 @@ def test_push(client, monkeypatch):
     assert client.get("/api/push/key").json()["key"]
     for bad in ("http://web.push.apple.com/a", "https://192.168.0.1/a", "https://evilpush.apple.com/a"):
         assert client.post("/api/push/subscribe", json={**sub, "endpoint": bad}, headers=H).status_code == 422
+
+
+def test_chat_runs_tools(client, monkeypatch):
+    client.post("/api/chores", json={"name": "掃除", "interval_days": 7}, headers=H)
+    replies = iter([
+        {"role": "assistant", "content": "", "tool_calls": [
+            {"function": {"name": "add_shopping", "arguments": {"names": ["牛乳", "卵", "牛乳"]}}},
+            {"function": {"name": "finish_chore", "arguments": {"id": 1}}},
+            {"function": {"name": "mark_bought", "arguments": {"id": 99}}},
+            {"function": {"name": "delete_all", "arguments": {}}}]},
+        {"role": "assistant", "content": "やっておきました"}])
+
+    async def fake(messages):
+        return next(replies)
+    monkeypatch.setattr("yamori.chat.ask_ollama", fake)
+
+    body = {"messages": [{"role": "user", "content": "牛乳と卵がない。掃除した"}]}
+    assert client.post("/api/chat", json=body, headers=H).json() == {
+        "reply": "やっておきました",
+        "actions": ["買い物リストに追加: 牛乳、卵", "家事を完了: 掃除"]}
+    state = client.get("/api/state").json()
+    assert [i["name"] for i in state["shopping"]] == ["牛乳", "卵"]
+    assert state["chores"][0]["days_left"] == 7
+
+
+def test_chat_without_ollama(client, monkeypatch):
+    monkeypatch.setenv("YAMORI_OLLAMA_URL", "http://127.0.0.1:1")
+    body = {"messages": [{"role": "user", "content": "こんにちは"}]}
+    res = client.post("/api/chat", json=body, headers=H)
+    assert res.status_code == 503
+    assert "Ollama" in res.json()["detail"]
+    body = {"messages": [{"role": "system", "content": "x"}]}
+    assert client.post("/api/chat", json=body, headers=H).status_code == 422

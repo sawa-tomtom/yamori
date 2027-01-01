@@ -23,9 +23,14 @@ form{display:flex;flex-wrap:wrap;gap:.5rem}input[type=text]{flex:1;min-width:8re
 input[type=number]{width:5rem}
 fieldset{border:0;padding:0;margin:0;display:flex;flex-wrap:wrap;gap:.5rem;width:100%}
 #message{white-space:pre-line}
+#log p{margin:.4rem 0;padding:.5rem .7rem;border-radius:10px;white-space:pre-wrap;border:1px solid var(--line)}
+#log p.user{margin-left:2rem;background:#3f7d5826}
 </style>
 <h1>🦎 yamori</h1>
 <section><h2>今日 <small id="today"></small></h2><div id="message"></div></section>
+
+<section><h2>💬 yamoriに話しかける</h2><div id="log"></div>
+<form id="f-chat"><input type="text" name="text" placeholder="牛乳なくなった" required maxlength="500" autocomplete="off"><button>送る</button></form></section>
 
 <section><h2>🛒 買い物リスト</h2><ul id="shopping"></ul>
 <form id="f-shopping"><input type="text" name="name" placeholder="牛乳" required maxlength="100"><button>追加</button></form></section>
@@ -98,6 +103,37 @@ for (const table of ["shopping", "chores", "garbage"])
     await api("POST", table, body);
     e.target.reset();
   };
+
+const history = [];
+function say(cls, text) {
+  const p = el("p", {className: cls, textContent: text});
+  $("log").append(p);
+  return p;
+}
+$("f-chat").onsubmit = async (e) => {
+  e.preventDefault();
+  const form = e.target, button = form.querySelector("button"), text = form.text.value.trim();
+  if (!text || button.disabled) return;
+  button.disabled = true;
+  form.reset();
+  say("user", text);
+  const waiting = say("", "考え中…");
+  try {
+    const res = await fetch("/api/chat", {method: "POST", headers: {"x-yamori": "1", "content-type": "application/json"},
+      body: JSON.stringify({messages: [...history.slice(-8), {role: "user", content: text}]})});
+    const data = await res.json();
+    if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "失敗しました (" + res.status + ")");
+    // ✅ の行はアプリが実際に行った操作。LLMの返事とは別に出す
+    const answer = [...data.actions.map(a => "✅ " + a), data.reply].filter(Boolean).join("\n") || "(返事がありません)";
+    waiting.textContent = answer;
+    history.push({role: "user", content: text}, {role: "assistant", content: answer.slice(0, 2000)});
+    await load();
+  } catch (err) {
+    waiting.textContent = "⚠️ " + err.message;
+  } finally {
+    button.disabled = false;
+  }
+};
 
 const status = (text) => $("push-status").textContent = text;
 

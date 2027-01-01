@@ -4,7 +4,7 @@ import os
 from contextlib import asynccontextmanager
 from datetime import date, datetime
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -13,6 +13,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StringConstraints
 
+from .chat import ChatError, chat
 from .push import Push, allowed_endpoint
 from .store import Store
 
@@ -49,6 +50,15 @@ class Keys(BaseModel):
 class Subscription(BaseModel):
     endpoint: str = Field(max_length=1000)
     keys: Keys
+
+
+class Message(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=2000)
+
+
+class Chat(BaseModel):
+    messages: list[Message] = Field(min_length=1, max_length=20)
 
 
 def today():
@@ -140,6 +150,13 @@ def create_app(db_path=None):
         return {"today": day.isoformat(), "message": store.message(day),
                 "shopping": store.shopping(), "chores": store.chores(day),
                 "garbage": store.garbage()}
+
+    @app.post("/api/chat")
+    async def talk(body: Chat):
+        try:
+            return await chat(store, today(), [m.model_dump() for m in body.messages])
+        except ChatError as e:
+            raise HTTPException(503, str(e))
 
     @app.post("/api/shopping", status_code=201)
     def add_shopping(item: Item):
