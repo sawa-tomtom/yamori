@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from yamori import memory, scan
 from yamori.chat import system_prompt
+from yamori.memory import classify as real_classify
 from yamori.memory import learn as real_learn
 from yamori.app import check_in, create_app
 from yamori.store import Store, collects_on
@@ -26,6 +27,10 @@ def isolated(monkeypatch, tmp_path):
     async def no_learn(store, content):
         return None
     monkeypatch.setattr("yamori.memory.learn", no_learn)
+
+    async def no_classify(store):
+        return None
+    monkeypatch.setattr("yamori.memory.classify", no_classify)
 
     async def no_send(topic):
         return True
@@ -321,3 +326,14 @@ def test_learn_and_summarize(monkeypatch, tmp_path):
     assert "まとめ: 大学生" in prompt and "記録69" in prompt and "記録5\n" not in prompt
     s.delete_memory(1)
     assert s.profile() == ("", 0)
+
+
+def test_classify(monkeypatch, tmp_path):
+    async def fake(messages, tools=None, format=None):
+        return {"content": '{"items": [{"id": 1, "category": "好き・苦手"}, {"id": 2, "category": "変な分類"}]}'}
+    monkeypatch.setattr("yamori.memory.ask_ollama", fake)
+    s = Store(tmp_path / "t.db")
+    s.add_memory("辛いものが苦手")
+    s.add_memory("大学生")
+    asyncio.run(real_classify(s))
+    assert [m["category"] for m in s.memories()] == ["好き・苦手", "その他"]

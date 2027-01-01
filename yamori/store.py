@@ -57,6 +57,8 @@ class Store:
                     INSERT INTO memories SELECT * FROM memories_old;
                     DROP TABLE memories_old;
                     COMMIT;""")
+            if "category" not in [r["name"] for r in db.execute("PRAGMA table_info(memories)")]:
+                db.execute("ALTER TABLE memories ADD COLUMN category TEXT NOT NULL DEFAULT ''")
             if "body" not in [r["name"] for r in db.execute("PRAGMA table_info(mails)")]:
                 db.execute("ALTER TABLE mails ADD COLUMN body TEXT NOT NULL DEFAULT ''")
 
@@ -179,6 +181,9 @@ class Store:
 
     def add_memory(self, text):
         return self._run("INSERT OR IGNORE INTO memories(text) VALUES(?)", text)
+
+    def set_memory_category(self, memory_id, category):
+        self._run("UPDATE memories SET category=? WHERE id=?", category, memory_id)
 
     def delete_memory(self, memory_id):
         # 要約に入っていた記憶を消したら、要約は作り直す

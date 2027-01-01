@@ -86,7 +86,7 @@ let db = {next: 1, shopping: [], chores: [], garbage: []};
 try { db = JSON.parse(localStorage.getItem(KEY)) || db; } catch {}
 let server = false, queue = Promise.resolve();
 let messages = [], conversation = null, conversations = [], memories = [];
-let draft = "", waiting = false, greeting = null, profile = "", notifyInfo = {topic: "", hours: []};
+let draft = "", waiting = false, greeting = null, profile = "", categories = [], notifyInfo = {topic: "", hours: []};
 let mail = {categories: [], folder: "", inbox: "", items: []}, shots = [], editing = null, busy = "", search = "";
 const HEADERS = {"x-yamori": "1", "content-type": "application/json"};
 const TABLES = ["shopping", "chores", "garbage"];
@@ -164,6 +164,7 @@ async function pull() {
     [conversations, memories, mail] = await Promise.all([get("conversations"), get("memories"), get("mail")]);
     [greeting, notifyInfo] = [s.greeting, await get("notify")];
     profile = (await get("profile")).text;
+    categories = await get("memory-categories");
     render();
     return true;
   } catch { return false; }
@@ -268,11 +269,15 @@ const views = {
       e.preventDefault();
       if (input.value.trim()) await request("POST", "memories", {text: input.value.trim()});
     }}, input, el("button", {className: "primary", textContent: "追加", style: "flex:none"}));
-    const rows = memories.map(m => el("div", {className: "row"}, text(m.text),
-      el("button", {className: "x", textContent: "×", ariaLabel: m.text + "を忘れる", onclick: () => request("DELETE", "memories/" + m.id)})));
+    const row = (m) => el("div", {className: "row"}, text(m.text),
+      el("button", {className: "x", textContent: "×", ariaLabel: m.text + "を忘れる", onclick: () => request("DELETE", "memories/" + m.id)}));
+    const groups = [...categories, ""].flatMap(c => {
+      const found = memories.filter(m => m.category === c);
+      return found.length ? [heading((c || "整理中") + " (" + found.length + ")"), list(found.map(row))] : [];
+    });
     return [back(), el("h1", {textContent: "覚えていること"}), form,
-      ...(profile ? [heading("まとめ(古い記憶を短くしたもの)"), list([el("div", {className: "row"}, text(profile))]), heading("ひとつずつの記録")] : []),
-      list(rows, "まだありません。チャットで自分のことを話すと増えていきます。")];
+      ...(profile ? [heading("まとめ(古い記憶を短くしたもの)"), list([el("div", {className: "row"}, text(profile))])] : []),
+      ...(groups.length ? groups : [list([], "まだありません。チャットで自分のことを話すと増えていきます。")])];
   },
   shopping() {
     const input = el("input", {type: "text", placeholder: "買うものを入力", maxLength: 100, enterKeyHint: "done", ariaLabel: "買うもの"});

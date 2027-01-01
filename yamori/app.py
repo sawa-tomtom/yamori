@@ -276,6 +276,7 @@ def create_app(db_path=None):
 
     async def remember_from(content):
         await memory.learn(store, content)
+        await memory.classify(store)
         await memory.summarize(store)
 
     async def retitle(conversation_id):
@@ -388,13 +389,18 @@ def create_app(db_path=None):
     def memories():
         return store.memories()
 
+    @app.get("/api/memory-categories")
+    def memory_categories():
+        return memory.CATEGORIES
+
     @app.get("/api/profile")
     def profile():
         return {"text": store.profile()[0]}
 
     @app.post("/api/memories", status_code=201)
-    def add_memory(m: Memory):
+    def add_memory(m: Memory, background: BackgroundTasks):
         store.add_memory(m.text)
+        background.add_task(memory.classify, store)
 
     @app.delete("/api/memories/{memory_id}", status_code=204)
     def delete_memory(memory_id: int):

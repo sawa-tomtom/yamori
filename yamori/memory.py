@@ -7,6 +7,7 @@ from .chat import ChatError, ask_ollama
 log = logging.getLogger("yamori")
 KEEP_RECENT = 20   # 新しいものは要約せず、そのまま使う
 BATCH = 40         # 1回で要約する数
+CATEGORIES = ["好き・苦手", "仕事・学校", "生活の習慣", "家族・友人", "持ち物・住まい", "目標・予定", "その他"]
 SECRET_WORDS = ("パスワード", "暗証番号", "password", "マイナンバー", "カード番号", "口座番号")
 
 
@@ -58,3 +59,22 @@ async def summarize(store):
         return
     if text:
         store.set_profile(text, batch[-1]["id"])
+
+
+async def classify(store):
+    """まだ分類していない記憶に、種類を付ける。失敗したら次の機会に。"""
+    pending = [m for m in store.memories() if not m["category"]][:20]
+    if not pending:
+        return
+    try:
+        data = await _json(
+            f"次の記録を1つずつ分類してください。分類は: {'、'.join(CATEGORIES)}\n"
+            '{"items": [{"id": 番号, "category": "分類"}]} の形で返してください。\n'
+            + "\n".join(f"{m['id']}: {m['text']}" for m in pending))
+        chosen = {int(i["id"]): i["category"] for i in data["items"]}
+    except (ChatError, ValueError, KeyError, TypeError) as e:
+        log.warning("記憶の分類に失敗しました: %s", type(e).__name__)
+        return
+    for m in pending:
+        category = chosen.get(m["id"])
+        store.set_memory_category(m["id"], category if category in CATEGORIES else "その他")
