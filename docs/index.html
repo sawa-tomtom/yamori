@@ -214,7 +214,7 @@ const views = {
       server && list([menuRow("覚えていること", memories.length + "件", () => go("memory"))]),
       server && heading("お知らせ"),
       server && list([menuRow("通知の設定", notifyInfo.hours.map(h => h + "時").join("・"), () => go("notify"))]),
-      server && "PushManager" in window && addButton("この端末で通知を受け取る", subscribe),
+      server && window.isSecureContext && "PushManager" in window && addButton("この端末で通知を受け取る", subscribe),
       canFullscreen() && addButton(wantsFullscreen() ? "全画面をやめる" : "全画面にする(上のバーを消す)", toggleFullscreen)];
   },
   scan() {
