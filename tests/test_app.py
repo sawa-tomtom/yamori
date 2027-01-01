@@ -51,3 +51,21 @@ def test_rejects_bad_requests(client):
     assert client.post("/api/shopping", json={"name": "  "}, headers=H).status_code == 422
     body = {"name": "x", "weekdays": [7]}
     assert client.post("/api/garbage", json=body, headers=H).status_code == 422
+
+
+def test_app_files(client):
+    for path in ("/sw.js", "/static/manifest.webmanifest", "/static/icon-180.png",
+                 "/static/icon-192.png", "/static/icon-512.png"):
+        assert client.get(path).status_code == 200, path
+
+
+def test_push(client, monkeypatch):
+    calls = []
+    monkeypatch.setattr("yamori.push.webpush", lambda sub, text, **kw: calls.append(sub["endpoint"]))
+    sub = {"endpoint": "https://web.push.apple.com/abc", "keys": {"p256dh": "p", "auth": "a"}}
+    assert client.post("/api/push/subscribe", json=sub, headers=H).status_code == 204
+    assert client.post("/api/push/test", headers=H).json() == {"sent": 1}
+    assert calls == [sub["endpoint"]]
+    assert client.get("/api/push/key").json()["key"]
+    for bad in ("http://web.push.apple.com/a", "https://192.168.0.1/a", "https://evilpush.apple.com/a"):
+        assert client.post("/api/push/subscribe", json={**sub, "endpoint": bad}, headers=H).status_code == 422

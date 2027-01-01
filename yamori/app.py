@@ -10,13 +10,15 @@ from zoneinfo import ZoneInfo
 import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StringConstraints
 
+from .push import Push, allowed_endpoint
 from .store import Store
 
 log = logging.getLogger("yamori")
 TZ = ZoneInfo(os.getenv("YAMORI_TZ", "Asia/Tokyo"))
-INDEX = Path(__file__).parent / "static" / "index.html"
+STATIC = Path(__file__).parent / "static"
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 
@@ -39,42 +41,61 @@ class Garbage(Item):
     weeks: list[Annotated[int, Field(ge=1, le=5)]] = []
 
 
+class Keys(BaseModel):
+    p256dh: str = Field(max_length=200)
+    auth: str = Field(max_length=100)
+
+
+class Subscription(BaseModel):
+    endpoint: str = Field(max_length=1000)
+    keys: Keys
+
+
 def today():
     return datetime.now(TZ).date()
 
 
-async def notify_loop(store, url, hour):
-    """毎日 hour 時以降に1回、Discord の Webhook に送る。失敗したら次の分に再試行。"""
+async def deliver(push, text, webhook):
+    """設定されている宛先すべてに送る。1つでも届けば True。"""
+    ok = await asyncio.to_thread(push.send, text) > 0
+    if webhook:
+        try:
+            async with httpx.AsyncClient(timeout=10) as client:
+                (await client.post(webhook, json={"content": text})).raise_for_status()
+            ok = True
+        except Exception as e:
+            # 例外の本文には Webhook の URL が入ることがあるので、種類だけ記録する
+            log.warning("Discord への通知に失敗しました: %s", type(e).__name__)
+    return ok
+
+
+async def notify_loop(store, push, webhook, hour):
+    """毎日 hour 時以降に1回通知する。失敗したら次の分に再試行。"""
     while True:
         try:
             now = datetime.now(TZ)
             day = now.date()
-            if now.hour >= hour and (text := store.message(day)):
-                if store.claim_notification(day):
-                    try:
-                        async with httpx.AsyncClient(timeout=10) as client:
-                            (await client.post(url, json={"content": text})).raise_for_status()
-                    except Exception:
-                        store.release_notification(day)
-                        raise
+            if (now.hour >= hour and (webhook or store.subscriptions())
+                    and (text := store.message(day)) and store.claim_notification(day)):
+                if not await deliver(push, text, webhook):
+                    store.release_notification(day)
         except Exception as e:
-            # 例外の本文には Webhook の URL が入ることがあるので、種類だけ記録する
             log.warning("通知に失敗しました: %s", type(e).__name__)
         await asyncio.sleep(60)
 
 
 def create_app(db_path=None):
-    store = Store(db_path or os.getenv("YAMORI_DB", "yamori.db"))
+    db_path = Path(db_path or os.getenv("YAMORI_DB", "yamori.db"))
+    store = Store(db_path)
+    push = Push(store, db_path.with_suffix(".vapid.pem"))
 
     @asynccontextmanager
     async def lifespan(app):
-        task = None
-        if url := os.getenv("YAMORI_DISCORD_WEBHOOK"):
-            hour = int(os.getenv("YAMORI_NOTIFY_HOUR", "20"))
-            task = asyncio.create_task(notify_loop(store, url, hour))
+        task = asyncio.create_task(notify_loop(
+            store, push, os.getenv("YAMORI_DISCORD_WEBHOOK"),
+            int(os.getenv("YAMORI_NOTIFY_HOUR", "20"))))
         yield
-        if task:
-            task.cancel()
+        task.cancel()
 
     app = FastAPI(title="yamori", lifespan=lifespan)
 
@@ -91,7 +112,27 @@ def create_app(db_path=None):
 
     @app.get("/")
     def index():
-        return FileResponse(INDEX)
+        return FileResponse(STATIC / "index.html")
+
+    @app.get("/sw.js")
+    def service_worker():
+        return FileResponse(STATIC / "sw.js", media_type="text/javascript")
+
+    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+    @app.get("/api/push/key")
+    def push_key():
+        return {"key": push.public_key}
+
+    @app.post("/api/push/subscribe", status_code=204)
+    def subscribe(s: Subscription):
+        if not allowed_endpoint(s.endpoint):
+            raise HTTPException(422, "対応していない通知サービスです")
+        store.add_subscription(s.endpoint, s.keys.p256dh, s.keys.auth)
+
+    @app.post("/api/push/test")
+    def test_push():
+        return {"sent": push.send("テスト通知です 🦎")}
 
     @app.get("/api/state")
     def state():

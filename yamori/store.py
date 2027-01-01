@@ -13,6 +13,8 @@ CREATE TABLE IF NOT EXISTS garbage(
   id INTEGER PRIMARY KEY, name TEXT NOT NULL,
   weekdays TEXT NOT NULL, weeks TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS sent(day TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS subscriptions(
+  endpoint TEXT PRIMARY KEY, p256dh TEXT NOT NULL, auth TEXT NOT NULL);
 """
 
 TABLES = {"shopping", "chores", "garbage"}
@@ -57,6 +59,17 @@ class Store:
         if table not in TABLES:
             raise ValueError(table)
         return self._run(f"DELETE FROM {table} WHERE id=?", item_id)
+
+    # プッシュ通知の宛先
+    def add_subscription(self, endpoint, p256dh, auth):
+        self._run("INSERT OR REPLACE INTO subscriptions VALUES(?,?,?)", endpoint, p256dh, auth)
+
+    def remove_subscription(self, endpoint):
+        self._run("DELETE FROM subscriptions WHERE endpoint=?", endpoint)
+
+    def subscriptions(self):
+        return [{"endpoint": r["endpoint"], "keys": {"p256dh": r["p256dh"], "auth": r["auth"]}}
+                for r in self._all("SELECT * FROM subscriptions")]
 
     # 買い物
     def shopping(self):
